@@ -140,6 +140,15 @@ def main() -> int:
         except Exception as exc:  # keep the worker alive across bad prompts
             resp = {"id": req.get("id"), "text": "", "error": f"completion failed: {exc}"}
         emit(resp)
+        if resp.get("tokens_per_second") is not None:
+            sys.stderr.write(
+                json.dumps({
+                    "gen_tokens": resp.get("gen_tokens"),
+                    "seconds": resp.get("seconds"),
+                    "tokens_per_second": resp.get("tokens_per_second"),
+                }) + "\n"
+            )
+            sys.stderr.flush()
         if resp.get("error"):
             sys.stderr.write(f"request {resp.get('id')}: {resp['error']}\n")
             sys.stderr.flush()
