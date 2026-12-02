@@ -1,17 +1,14 @@
 {
   "data_dir": "data",
-  "model": "",
-  "listen_addr": "0.0.0.0:11434",
+  "listen_addr": "127.0.0.1:11434",
+  "engine": "pyllm",
+  "engine_binary": "python3",
+  "model": "qwen3.5-0.8b-q4_k_m.gguf",
+  "extra_dirs": [],
   "context_size": 1024,
-  "threads": 0,
-  "temperature": 0.7,
-  "top_p": 0.9,
-  "top_k": 40,
-  "max_tokens": 128,
-  "workspace": ".",
-  "rag_enabled": false,
-  "memory_enabled": false,
-  "tools_enabled": false,
-  "allow_download": true,
-  "web_ui": true
+  "threads": 1,
+  "max_tokens": 160,
+  "temperature": 0,
+  "rag_enabled": true,
+  "rag_top_k": 3
 }

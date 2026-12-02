@@ -10,56 +10,47 @@ import (
 // Config is the agent runtime configuration, loaded from a JSON file or built
 // from defaults. Paths may be absolute or relative to the data directory.
 type Config struct {
-	// DataDir is the runtime data directory (models, memory, kb, sessions).
+	// DataDir is the runtime data directory (models, kb).
 	DataDir string `json:"data_dir"`
-	// Model is the GGUF model path or the name of a registered model.
-	Model string `json:"model"`
 	// ListenAddr is the HTTP API bind address.
 	ListenAddr string `json:"listen_addr"`
-	// ContextSize is the KV cache length in tokens.
+	// Engine selects the inference backend: asmllm or pyllm.
+	Engine string `json:"engine"`
+	// EngineBinary is the inference command (asm-llm path or python path).
+	EngineBinary string `json:"engine_binary"`
+	// Model is the weight path (.gguf for pyllm).
+	Model string `json:"model"`
+	// ExtraDirs are prepended to PYTHONPATH so an isolated interpreter
+	// install can be selected without touching the system environment.
+	ExtraDirs []string `json:"extra_dirs"`
+	// ContextSize is the prompt/context budget in tokens.
 	ContextSize int `json:"context_size"`
-	// Threads sets the number of inference worker threads (0 = auto).
+	// Threads is the inference worker thread count (0 = engine default).
 	Threads int `json:"threads"`
-	// Temperature is the default sampling temperature.
-	Temperature float32 `json:"temperature"`
-	// TopP is the default nucleus sampling probability.
-	TopP float32 `json:"top_p"`
-	// TopK is the default top-k sampling value.
-	TopK int `json:"top_k"`
-	// MaxTokens is the default maximum generated tokens.
+	// MaxTokens is the maximum generated tokens per turn.
 	MaxTokens int `json:"max_tokens"`
-	// Workspace is the directory the agent may search/read for tools.
-	Workspace string `json:"workspace"`
-	// RAGEnabled toggles knowledge-base retrieval for the agent.
+	// Temperature is the sampling temperature (0 = greedy).
+	Temperature float32 `json:"temperature"`
+	// RAGEnabled toggles knowledge-base retrieval.
 	RAGEnabled bool `json:"rag_enabled"`
-	// MemoryEnabled toggles long-term memory.
-	MemoryEnabled bool `json:"memory_enabled"`
-	// ToolsEnabled toggles tool calling.
-	ToolsEnabled bool `json:"tools_enabled"`
-	// AllowDownload toggles model download.
-	AllowDownload bool `json:"allow_download"`
-	// WebUI toggles serving the embedded frontend.
-	WebUI bool `json:"web_ui"`
+	// RAGTopK is the number of chunks injected per turn.
+	RAGTopK int `json:"rag_top_k"`
 }
 
 // Default returns the default configuration.
 func Default() Config {
 	return Config{
-		DataDir:       "data",
-		Model:         "",
-		ListenAddr:    "127.0.0.1:11434",
-		ContextSize:   2048,
-		Threads:       0,
-		Temperature:   0.7,
-		TopP:          0.9,
-		TopK:          40,
-		MaxTokens:     512,
-		Workspace:     ".",
-		RAGEnabled:    true,
-		MemoryEnabled: true,
-		ToolsEnabled:  true,
-		AllowDownload: true,
-		WebUI:         true,
+		DataDir:      "data",
+		ListenAddr:   "127.0.0.1:11434",
+		Engine:       "asmllm",
+		EngineBinary: "build/asm-llm",
+		Model:        "",
+		ContextSize:  1024,
+		Threads:      2,
+		MaxTokens:    256,
+		Temperature:  0,
+		RAGEnabled:   true,
+		RAGTopK:      3,
 	}
 }
 
@@ -100,8 +91,8 @@ func (c Config) AbsDataDir() string {
 	return abs
 }
 
-// ResolveModel returns the model path. If Model is relative and not an existing
-// file, it is resolved against the data models directory.
+// ResolveModel returns the weight path. If Model is relative and not an
+// existing file, it is resolved against the data models directory.
 func (c Config) ResolveModel() string {
 	if c.Model == "" {
 		return ""
@@ -113,4 +104,9 @@ func (c Config) ResolveModel() string {
 		return c.Model
 	}
 	return filepath.Join(c.AbsDataDir(), "models", c.Model)
+}
+
+// KBPath returns the knowledge base storage path.
+func (c Config) KBPath() string {
+	return filepath.Join(c.AbsDataDir(), "kb", "kb.json")
 }

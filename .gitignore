@@ -18,3 +18,7 @@
 # OS / editor
 .DS_Store
 *.swp
+
+# Third-party sources / local engine build
+/third_party/
+/build/

@@ -1,175 +1,95 @@
-# MyAgent
+# MyAgent — 离线 AI Agent（llama-cpp-python + qwen3.5-0.8b 路线）
 
-**MyAgent** 是一个完全离线的 AI Agent，以单个可执行文件发布。它内置了对 Qwen2/Qwen3 GGUF 模型的支持（默认指引 Qwen3-0.8B），提供聊天、工具调用、长期记忆、RAG 知识检索、模型下载与切换、流式输出以及 OpenAI 兼容 API。纯 CPU 运行，无需外部运行时、数据库或网络服务。
+完全离线、纯 CPU 的极简 AI Agent。本分支只实现两项能力：**chat** 与 **rag**。
 
-## 特性
+推理不在 Go 进程内完成：一个常驻 Python worker 加载 GGUF 权重，Go 侧通过 stdio
+用行分隔 JSON 驱动它。模型只加载一次，多轮对话复用同一份已加载的权重。
 
-- **单文件可执行**：Go 编译，嵌入 llama.cpp（CGO 静态链接）作为原生推理引擎，单一可执行文件，跨平台（Linux/macOS/Windows）。
-- **内置 Qwen 模型支持**：llama.cpp 原生前向推理（GGUF/Qwen2/Qwen3/Qwen3.5），另保留自研纯 Go 解析/分词作为参考实现。
-- **工具调用**：本地文件搜索/读取、长期记忆、知识库检索，全部离线。
-- **长期记忆**：JSONL 文件存储，支持增删改查与标签搜索。
-- **RAG 知识库**：TF-IDF 余弦检索，零外部依赖。
-- **模型管理**：从 Hugging Face 下载 GGUF、注册、列出、切换激活模型。
-- **流式输出**：OpenAI 兼容 `/v1/chat/completions` 支持 SSE 流式。
-- **内嵌 Web UI**：`go:embed` 单文件前端，随二进制分发。
+## 为什么是这条路线
 
-## 快速开始
-
-### 1. 构建
-
-llama.cpp 静态库（libllama.a、libggml*.a）需先构建于本地（CMake，`-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON`），并确保安装了 cmake、gcc/g++、OpenMP。然后：
-
-```bash
-CGO_ENABLED=1 go build -o myagent ./cmd/agent
-```
-
-### 2. 下载模型
-
-内置引导指向 Qwen3-0.8B。使用 `download` 命令获取 GGUF 模型：
-
-```bash
-./myagent download \
-  --name qwen3-0.8b-q4_k_m.gguf \
-  https://huggingface.co/Qwen/Qwen3-0.8B-GGUF/resolve/main/qwen3-0.8b-Q4_K_M.gguf
-```
-
-### 3. 启动服务
-
-```bash
-./myagent serve --addr 0.0.0.0:11434
-```
-
-然后访问 `http://localhost:11434` 打开 Web UI，或直接调用 API。
-
-### 4. 命令行聊天
-
-```bash
-./myagent chat --model data/models/qwen3-0.8b-q4_k_m.gguf
-```
-
-## CLI 命令
-
-```
-myagent serve    [-c config.json] [--addr :11434]     启动 HTTP API + Web UI
-myagent chat     [-c config.json] [--model <gguf>]    交互式命令行聊天
-myagent download [--name x.gguf] <url>               下载 GGUF 模型
-myagent models   [-c config.json]                     列出已注册模型
-myagent info     <model.gguf>                         查看 GGUF 模型元信息
-```
-
-## 配置
-
-默认加载 `config.json`（JSON 格式，可用 `-c` 指定）。缺省字段自动使用默认值。
-
-```json
-{
-  "data_dir": "data",
-  "model": "",
-  "listen_addr": "127.0.0.1:11434",
-  "context_size": 2048,
-  "threads": 0,
-  "temperature": 0.7,
-  "top_p": 0.9,
-  "top_k": 40,
-  "max_tokens": 512,
-  "workspace": ".",
-  "rag_enabled": true,
-  "memory_enabled": true,
-  "tools_enabled": true,
-  "allow_download": true,
-  "web_ui": true
-}
-```
-
-| 字段 | 说明 |
-|------|------|
-| `data_dir` | 运行时数据目录（models/memory/kb/sessions） |
-| `model` | GGUF 路径或已注册模型名 |
-| `listen_addr` | HTTP 监听地址 |
-| `context_size` | KV cache 长度（tokens） |
-| `threads` | 推理工作线程数，0=自动 |
-| `temperature` / `top_p` / `top_k` | 采样参数 |
-| `max_tokens` | 单次最大生成 token 数 |
-| `workspace` | 工具允许搜索/读取的工作区目录 |
-| `rag_enabled` / `memory_enabled` / `tools_enabled` | 功能开关 |
-| `allow_download` | 是否允许模型下载 |
-| `web_ui` | 是否内嵌 Web UI |
-
-## HTTP API
-
-### OpenAI 兼容
-
-```
-POST /v1/chat/completions
-```
-
-请求体：
-
-```json
-{
-  "model": "qwen3-0.8b",
-  "messages": [
-    {"role": "system", "content": "你是助手"},
-    {"role": "user", "content": "你好"}
-  ],
-  "stream": true,
-  "temperature": 0.7
-}
-```
-
-`stream: true` 时返回 SSE 流式响应（`chat.completion.chunk`）。
-
-### 自定义端点
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/health` | 健康检查与模型状态 |
-| GET | `/api/models` | 模型列表 |
-| POST | `/api/download` | 下载模型 |
-| POST | `/api/switch` | 切换激活模型 |
-| GET | `/api/catalog` | 可用模型目录 |
-| GET/POST/DELETE | `/api/memory` | 长期记忆 |
-| GET/POST | `/api/kb` | 知识库检索/入库 |
-| GET | `/api/status` | 运行时状态 |
+- **模型选择**：直接运行 `qwen3.5-0.8b-q4_k_m.gguf`（532 MB），无需转换权重格式。
+- **零 CGO**：不再在 Go 里嵌入 llama.cpp，因此不需要 cmake 静态库、不触发
+  repack 大内存阶段，构建链只依赖 Go 与 Python。
+- **权重只载入一次**：按实测加载约 32-56s，若每轮重启解释器会把这笔开销乘以
+  轮数。常驻 worker 把这笔开销固定为一次性成本。
+- **依赖最小**：worker 只用 `llama_cpp.Llama` 的 `create_completion`，无需
+  fastapi/uvicorn 这类 server 依赖，也不监听端口。
 
 ## 架构
 
 ```
-cmd/agent               CLI 入口
-internal/gguf           GGUF 解析 + 量化去量化内核
-internal/llm            BPE 分词、模型加载、前向推理、采样、生成
-internal/chat           会话管理与 Qwen 聊天模板
-internal/agent          工具调用循环（Agent 核心）
-internal/tools          工具注册与执行（文件/记忆/知识库）
-internal/memory         长期记忆（JSONL）
-internal/rag            RAG 知识库（TF-IDF）
-internal/modelreg       模型注册/下载/切换
-internal/server         HTTP API（OpenAI 兼容 + 自定义）
-internal/server/webui   内嵌前端
+cmd/agent            serve / chat / rag 子命令
+internal/engine      可插拔推理后端接口 + PyLLM 实现 + 内嵌 worker 脚本
+internal/chat        会话历史 + Qwen3 chat 模板渲染（不含分词与权重）
+internal/agent       chat + RAG 回复循环
+internal/rag         TF-IDF + 余弦相似度知识库（CJK 二元组分词）
+internal/server      OpenAI 兼容 HTTP API + 知识库管理端点
+internal/config      JSON 配置
+scripts/             llama-cpp-python 环境准备脚本
 ```
 
-推理为单线程、互斥锁保护，面向低内存场景；KV cache 一次性预分配。
-
-## 数据目录
+协议：Go 写入一行 JSON 请求，worker 返回一行 JSON 响应；worker 先报告
+`ready`，Go 才接受请求。请求失败不会终止 worker。
 
 ```
-data/
-  models/     GGUF 模型文件
-  memory/     长期记忆 JSONL
-  kb/         知识库 JSON
-  sessions/   会话记录（预留）
+Go -> {"ready 配置}                 # model / n_ctx / n_batch / n_threads
+worker -> {"ready":true,"load_seconds":55.9}
+Go -> {"id":1,"prompt":"...","max_tokens":160,"temperature":0,"stop":[...]}
+worker -> {"id":1,"text":"...","gen_tokens":42,"seconds":31.2,"tokens_per_second":1.35}
 ```
 
-## 从源码构建与交叉编译
+Go 侧渲染完整多轮历史，会话状态始终由 Go 拥有。
+
+## 快速开始
 
 ```bash
-CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o myagent-linux   ./cmd/agent
-CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -o myagent-darwin  ./cmd/agent
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o myagent.exe     ./cmd/agent
+# 1. 准备 Python 推理后端
+./scripts/setup_pyllm.sh all
+
+# 2. 构建并启动 HTTP 服务
+go build -o bin/myagent ./cmd/agent
+./bin/myagent serve -c config.json
+
+# 3. 交互式聊天
+./bin/myagent chat -c config.json
+
+# 4. 知识库管理
+./bin/myagent rag add --file notes.md --source notes
+./bin/myagent rag search "查询文本"
+./bin/myagent rag list
 ```
 
-## 测试
+若 llama-cpp-python 装在隔离目录，在 `config.json` 里设置：
+
+```json
+"extra_dirs": ["data/pydeps"]
+```
+
+也可直接用环境变量 `PYTHONPATH` 指向已安装的目录。
+
+## HTTP API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/v1/chat/completions` | OpenAI 兼容对话，SSE 流式返回 |
+| GET  | `/v1/models` | 模型列表 |
+| POST | `/v1/chat/reset` | 清空会话（可传 `system`） |
+| POST | `/rag/add` | 导入知识（`text`/`source`/`chunk_size`） |
+| POST | `/rag/search` | 检索（`query`/`top_k`） |
+| GET  | `/health` | 健康检查，含后端加载状态 |
+
+## 实测数据（本环境）
+
+| 阶段 | 耗时 | 峰值内存 |
+|---|---|---|
+| 模型加载 | 55.9s | 666 MB（含 Go 进程） |
+| 60 token 生成 | 58.8s | 同上 |
+
+内存被虚拟化 balloon 占用约 6.3 GB，可用约 200-400 MB 且波动。
+`threads` 保持 1：cgroup 配额 2 核，且受限环境下多线程反而更慢。
+
+## 构建
 
 ```bash
-go test ./...
+go build -o bin/myagent ./cmd/agent
 ```

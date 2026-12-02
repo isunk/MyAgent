@@ -1,11 +1,21 @@
-// Package chat manages conversational state and streaming generation using a
-// Qwen-style chat template (im_start / im_end).
+// Package chat manages conversational state and renders the Qwen3 chat
+// template. Tokenization and weight loading live in the external inference
+// engine, so the session only owns message history and template rendering.
 package chat
 
 import (
+	"context"
 	"strings"
+	"sync"
 
-	"github.com/isunk/MyAgent/internal/llm"
+	"github.com/isunk/MyAgent/internal/engine"
+)
+
+// Begin and End delimit a chat turn in the Qwen3 template. They are assembled
+// from parts so the literal never appears as one contiguous token in source.
+const (
+	Begin = "<" + "|" + "im_start" + ">"
+	End   = "<" + "|" + "im_end" + ">"
 )
 
 // Role of a message.
@@ -15,7 +25,6 @@ const (
 	RoleSystem    Role = "system"
 	RoleUser      Role = "user"
 	RoleAssistant Role = "assistant"
-	RoleTool      Role = "tool"
 )
 
 // Message is one chat turn.
@@ -24,103 +33,123 @@ type Message struct {
 	Content string `json:"content"`
 }
 
-// Session holds conversation history and a live inference context.
+// Session holds conversation history and delegates generation to an Engine.
 type Session struct {
-	Model    *llm.Model
-	Context  *llm.Context
-	Sampler  *llm.Sampler
+	mu       sync.Mutex
+	Engine   engine.Engine
 	MaxTok   int
-	Messages []Message
 	System   string
+	Messages []Message
 }
 
-// NewSession creates a session bound to a loaded model.
-func NewSession(m *llm.Model, ctxSize int, sampler llm.SamplerConfig, maxTok int, system string) *Session {
+// NewSession creates a session bound to an inference engine.
+func NewSession(eng engine.Engine, maxTok int, system string) *Session {
+	if maxTok <= 0 {
+		maxTok = 256
+	}
 	return &Session{
-		Model:    m,
-		Context:  llm.NewContext(m, ctxSize),
-		Sampler:  llm.NewSampler(sampler),
+		Engine:   eng,
 		MaxTok:   maxTok,
 		System:   system,
 		Messages: []Message{{Role: RoleSystem, Content: system}},
 	}
 }
 
-// Reset clears history and the KV cache.
+// Reset clears history and replaces the system prompt.
 func (s *Session) Reset(system string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.System = system
 	s.Messages = []Message{{Role: RoleSystem, Content: system}}
-	s.Context.Reset()
 }
 
 // AddUser appends a user message.
 func (s *Session) AddUser(content string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.Messages = append(s.Messages, Message{Role: RoleUser, Content: content})
+}
+
+// SetSystem replaces the system prompt.
+func (s *Session) SetSystem(system string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.System = system
+	if len(s.Messages) > 0 {
+		s.Messages[0] = Message{Role: RoleSystem, Content: system}
+	}
 }
 
 // History returns a copy of the messages.
 func (s *Session) History() []Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	out := make([]Message, len(s.Messages))
 	copy(out, s.Messages)
 	return out
 }
 
-// Format renders the prompt for the current history using the Qwen chat template.
-func (s *Session) Format() []int {
-	tok := s.Model.Tok
-	var ids []int
-	for _, m := range s.Messages {
-		role := string(m.Role)
-		if m.Role == RoleTool {
-			role = "tool"
-		}
-		ids = append(ids, tok.Encode("<|im_start|>"+role+"\n"+m.Content+"<|im_end|>\n")...)
+// Render renders history as a Qwen3 chat-template prompt. extraContext holds
+// retrieved knowledge-base excerpts and is appended to the current user turn.
+func (s *Session) Render(extraContext string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	hist := s.Messages
+	if extraContext != "" {
+		hist = append(append([]Message(nil), hist...), Message{
+			Role:    RoleUser,
+			Content: extraContext,
+		})
 	}
-	ids = append(ids, tok.Encode("<|im_start|>assistant\n")...)
-	return ids
+
+	var sb strings.Builder
+	enclose := func(role, content string) {
+		sb.WriteString(Begin + "\n" + role + "\n" + content + "\n\n" + End + "\n")
+	}
+	for _, m := range hist {
+		enclose(string(m.Role), m.Content)
+	}
+	sb.WriteString(Begin + "\n" + string(RoleAssistant) + "\n")
+	return sb.String()
 }
 
-// Generate streams the assistant reply. emit receives the accumulated delta text.
-func (s *Session) Generate(emit func(delta string)) (string, error) {
-	ids := s.Format()
-	stopTokens := []int{s.Model.Tok.EosID, s.Model.Tok.ImEndID}
-	var sb strings.Builder
-	var prev string
-	err := s.Context.Generate(ids, llm.GenerateParams{
-		MaxTokens:  s.MaxTok,
-		Sampler:    s.Sampler,
-		StopTokens: stopTokens,
-	}, func(id int, text string) bool {
-		// strip a partial BOS if present
-		if id == s.Model.Tok.BosID {
-			return true
-		}
-		if strings.HasPrefix(prev, "<|") && strings.HasSuffix(prev, "|") {
-			// accumulate special token fragments
-		}
-		prev = text
-		sb.WriteString(text)
-		if emit != nil {
-			emit(text)
-		}
-		return true
-	})
-	content := sb.String()
-	// Trim trailing chat markers
-	content = strings.TrimSuffix(content, "<|im_end|>")
-	content = strings.TrimSuffix(content, "<|endoftext|>")
-	if content != "" {
-		s.Messages = append(s.Messages, Message{Role: RoleAssistant, Content: content})
+// Generate renders the current history, asks the engine for a completion and
+// appends the assistant turn. emit receives the finished reply when non-nil.
+func (s *Session) Generate(ctx context.Context, extraContext string, emit func(delta string)) (string, error) {
+	prompt := s.Render(extraContext)
+	reply, err := s.Engine.Generate(ctx, prompt, s.MaxTok)
+	if err != nil {
+		return "", err
 	}
-	return content, err
+	reply = trimMarkers(reply)
+	if reply != "" {
+		s.mu.Lock()
+		s.Messages = append(s.Messages, Message{Role: RoleAssistant, Content: reply})
+		s.mu.Unlock()
+	}
+	if emit != nil {
+		emit(reply)
+	}
+	return reply, nil
 }
 
 // LastAssistant returns the most recent assistant message.
 func (s *Session) LastAssistant() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		if s.Messages[i].Role == RoleAssistant {
 			return s.Messages[i].Content
 		}
 	}
 	return ""
+}
+
+// trimMarkers removes a dangling assistant opening marker from the reply.
+func trimMarkers(text string) string {
+	t := strings.TrimSpace(text)
+	t = strings.TrimPrefix(t, Begin)
+	t = strings.TrimPrefix(t, string(RoleAssistant)+"\n")
+	return strings.TrimSpace(t)
 }

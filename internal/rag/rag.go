@@ -223,23 +223,56 @@ func cosine(a, b sparseVec) float64 {
 }
 
 // Tokenize splits text into lowercase word tokens (letters/digits).
+// isCJK reports whether r is a Chinese/Japanese/Korean syllable. Such runs have
+// no whitespace word boundaries, so they are indexed as bigrams.
+func isCJK(r rune) bool {
+	return r >= 0x4E00 && r <= 0x9FFF ||
+		r >= 0x3400 && r <= 0x4DBF ||
+		r >= 0xF900 && r <= 0xFAFF
+}
+
+// Tokenize splits text into index terms. Latin and digit runs stay whole words;
+// CJK runs additionally yield single syllables and bigrams so short Chinese
+// queries still overlap stored text.
 func Tokenize(text string) []string {
 	var out []string
-	var cur strings.Builder
+	var word strings.Builder
+	var cjk []rune
 	flush := func() {
-		if cur.Len() > 0 {
-			out = append(out, cur.String())
-			cur.Reset()
+		if word.Len() > 0 {
+			out = append(out, word.String())
+			word.Reset()
 		}
 	}
+	flushCJK := func() {
+		if len(cjk) == 0 {
+			return
+		}
+		for _, r := range cjk {
+			out = append(out, string(r))
+		}
+		if len(cjk) > 1 {
+			for i := 0; i+1 < len(cjk); i++ {
+				out = append(out, string([]rune{cjk[i], cjk[i+1]}))
+			}
+		}
+		cjk = cjk[:0]
+	}
 	for _, r := range strings.ToLower(text) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			cur.WriteRune(r)
-		} else {
+		switch {
+		case isCJK(r):
 			flush()
+			cjk = append(cjk, r)
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			flushCJK()
+			word.WriteRune(r)
+		default:
+			flush()
+			flushCJK()
 		}
 	}
 	flush()
+	flushCJK()
 	return out
 }
 
