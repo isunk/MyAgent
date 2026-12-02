@@ -41,3 +41,21 @@ Entries discovered by the Agent during task execution should follow this format:
   - CGO inference must stay single-threaded (cp.n_threads=1, n_threads_batch=1): OpenMP multi-threading through cgo stalls in this constrained environment. Single thread gives ~10 t/s.
   - Disable weight repack during model load: llama_model_default_params().use_extra_bufts = false. Repack is memory-intensive and stalls loading.
   - Sampler had an O(n^2) insertion-sort argsortDesc over the full 248320-token vocab; fixed to O(n log n) via sort.Slice. Without this, every sample takes ~6e10 operations and generation never finishes.
+
+[Project Knowledge Summary]
+- Date: 2026-12-02
+- Context: Discovered by Agent while building the two inference-backend routes
+- Category: Environment Configuration
+- Instructions:
+  - llama-cpp-python 0.3.38 is installed as an isolated target install under /tmp/pytry; use it with `PYTHONPATH=/tmp/pytry python3 ...`. Its wheels are not publishable here, so a source build is required and takes a long time.
+  - fastapi / uvicorn / pydantic-settings are NOT installed, so `python3 -m llama_cpp.server` cannot run. Drive inference through `llama_cpp.Llama.create_completion` in a resident worker process instead; do not attempt the HTTP server route.
+  - Holding one worker alive matters: loading qwen3.5-0.8b-q4_k_m.gguf costs 32-56s, so a fresh interpreter per turn multiplies that cost by the number of turns.
+  - Verified end-to-end figures for the pyllm route in this environment: model load 55.9s, a 60-token turn 58.8s, peak memory 666MB. Generation is bandwidth-bound, not CPU-bound.
+
+[Project Knowledge Summary]
+- Date: 2026-12-02
+- Context: Discovered by Agent while wiring child-process pipes for the inference worker
+- Category: Build Methods
+- Instructions:
+  - This environment runs Go 1.25, where `os.Pipe()` returns `(*File, *File, error)` (two file handles plus the error). Code written against the older two-return-value signature fails to compile.
+  - `go build ./...`, `go vet ./...` and `go test ./internal/...` are the standing verification set; the legacy packages (llm, gguf, memory, tools, modelreg) still compile and pass their tests even though the slim agent does not import them.
