@@ -1,0 +1,20 @@
+# Build output
+/bin/
+*.exe
+*.out
+
+# Runtime data (models, memory, knowledge base)
+/data/models/
+/data/memory/
+/data/kb/
+/data/sessions/
+/data/*.log
+/data/*.pid
+
+# Local config with secrets
+/config.yaml
+*.local.yaml
+
+# OS / editor
+.DS_Store
+*.swp
