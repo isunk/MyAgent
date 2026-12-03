@@ -36,7 +36,7 @@ Entries discovered by the Agent during task execution should follow this format:
 - Context: Discovered by Agent while building the CGO/llama.cpp integration
 - Category: Environment Configuration
 - Instructions:
-  - Build requires: cmake (>=3.25), gcc/g++, OpenMP, and llama.cpp static libs (libllama.a, libggml*.a) under /tmp/llama.cpp/build-static-pic. Static link uses `-Wl,--start-group -lllama -lggml-cpu -lggml-base -lggml -Wl,--end-group -fopenmp`.
+  - Build requires: cmake (>=3.25), gcc/g++, OpenMP, and llama.cpp static libs (libllama.a, libggml*.a) under /tmp/llama.cpp/build-static-pic. Static link uses `-Wl,--start-group -llama -lggml-cpu -lggml-base -lggml -Wl,--end-group -fopenmp`.
   - The runtime environment is memory-constrained: total 8GB but the memory balloon consumes most of it, leaving only ~400-900MB available. llama.cpp model load and inference stall (page-fault folio_wait) when available memory is too low; this is an environment limit, NOT a code bug.
   - CGO inference must stay single-threaded (cp.n_threads=1, n_threads_batch=1): OpenMP multi-threading through cgo stalls in this constrained environment. Single thread gives ~10 t/s.
   - Disable weight repack during model load: llama_model_default_params().use_extra_bufts = false. Repack is memory-intensive and stalls loading.
@@ -83,3 +83,5 @@ Entries discovered by the Agent during task execution should follow this format:
   - CI matrix is intentionally ubuntu + windows only (no macos).
   - On Windows the cmake generator must be forced (Ninja or MinGW Makefiles) with `-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++`. Otherwise cmake picks the Visual Studio generator, libllama.a carries MSVC C++ ABI symbols, and the MinGW linker go build invokes cannot resolve them (`std::exception`, `std::bad_alloc`, `type_info`).
   - The Windows library build uses `build\llama-win-mingw` and copies the archive into `build\llama\libllama.a`, so no stale CMakeCache from another generator is ever reused.
+  - The CGO LDFLAGS must list `-lstdc++` explicitly, right after `-llama`: go invokes gcc (not g++) as the external linker, so the C++ runtime is never pulled in automatically. Without it the link fails on `operator new`, `operator delete` and `__gxx_personality_seh0`.
+  - The library flag spelling is `-llama` (dash + "llama"). It was mistyped as `-lllama`, which makes ld look for `liblllama.a` and fail with "cannot find" while looking plausible in a log.
