@@ -12,7 +12,7 @@ package engine
 #cgo CFLAGS: -I${SRCDIR}/../../third_party/llama.cpp/include -I${SRCDIR}/../../third_party/llama.cpp/ggml/include
 #cgo linux LDFLAGS: -L${SRCDIR}/../../build/llama -lllama -lpthread -ldl -lm
 #cgo darwin LDFLAGS: -L${SRCDIR}/../../build/llama -lllama -lpthread -lm
-#cgo windows LDFLAGS: -L${SRCDIR}/../../build/llama -lllama -lpthread -lm
+#cgo windows LDFLAGS: -L${SRCDIR}/../../build/llama -lllama -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic -lm
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>

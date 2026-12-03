@@ -22,7 +22,8 @@ if [ ! -d "${LLAMA_DIR}/.git" ]; then
         https://github.com/ggml-org/llama.cpp.git "${LLAMA_DIR}"
 fi
 
-# 2. Build the static llama library.
+# 2. Build the static llama library. OpenMP is off so the binary carries no
+# libgomp/OMP dependency; ggml falls back to its own thread pool.
 echo "[build] cmake configure"
 cmake -S "${LLAMA_DIR}" -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -31,12 +32,23 @@ cmake -S "${LLAMA_DIR}" -B "${BUILD_DIR}" \
     -DLLAMA_BUILD_EXAMPLES=OFF \
     -DLLAMA_BUILD_SERVER=OFF \
     -DLLAMA_BUILD_TOOLS=OFF \
-    -DGGML_NATIVE=OFF
+    -DGGML_NATIVE=OFF \
+    -DGGML_OPENMP=OFF
 
 echo "[build] cmake build (jobs=${JOBS})"
 cmake --build "${BUILD_DIR}" --target llama -j "${JOBS}"
 
-# 3. Build the Go agent with the llama engine.
+# 3. llama.cpp scatters its archives across config subdirectories, so pin the
+# result at the path the CGO LDFLAGS expect.
+ARCHIVE="$(find "${BUILD_DIR}" \( -name libllama.a -o -name llama.lib \) -print -quit)"
+if [ -z "${ARCHIVE}" ] || [ ! -f "${ARCHIVE}" ]; then
+    echo "[build] ERROR: libllama archive not found under ${BUILD_DIR}" >&2
+    exit 1
+fi
+cp -f "${ARCHIVE}" "${BUILD_DIR}/libllama.a"
+echo "[build] static lib: ${ARCHIVE} -> ${BUILD_DIR}/libllama.a"
+
+# 4. Build the Go agent with the llama engine.
 echo "[build] go build -tags llama"
 cd "${ROOT}"
 CGO_CFLAGS="-I${LLAMA_DIR}/include -I${LLAMA_DIR}/ggml/include" \

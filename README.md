@@ -24,7 +24,7 @@ internal/agent       chat + RAG 回复循环
 internal/rag         TF-IDF + 余弦相似度知识库（CJK 二元组分词）
 internal/server      OpenAI 兼容 HTTP API + 知识库管理端点
 scripts/             llama-cpp-python 环境准备 + 单二进制构建脚本
-.github/workflows    三平台单二进制 CI 矩阵
+.github/workflows    双平台单二进制 CI 矩阵（ubuntu / windows）
 data/models/         GGUF 权重与注册表 .registry.json
 ```
 
@@ -53,7 +53,7 @@ worker -> {"id":1,"text":"...","gen_tokens":42,"seconds":31.2,"tokens_per_second
 ./scripts/build_windows.ps1
 ```
 
-CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows/macos 三平台各自产出单二进制产物。`config.json` 里把 `engine` 设为 `llama`。
+CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows 两平台各自原生产出单二进制产物。`config.json` 里把 `engine` 设为 `llama`。
 
 **B. Python worker（默认，开发/受限环境）**
 

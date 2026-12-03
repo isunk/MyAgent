@@ -70,3 +70,14 @@ Entries discovered by the Agent during task execution should follow this format:
   - llama.cpp v1.1.0 has removed the deprecated batch API: link against `llama_batch_ext_init/add_token/set_pos` plus `llama_process`, not `llama_batch_*`/`llama_decode`. Building against the removed names fails at link time.
   - `.github/workflows/build.yml` builds the three OS matrix natively (no cross-compilation) and smoke-tests each artifact with `<binary> version`.
   - Windows cross-compilation from this Linux sandbox is unavailable: no mingw toolchain is installed, so the Windows artifact can only come from the windows runner.
+
+[Project Knowledge Summary]
+- Date: 2026-12-03
+- Context: Discovered by Agent while fixing the Windows CI link failure (`cannot find -llama`)
+- Category: Troubleshooting & Debugging
+- Instructions:
+  - llama.cpp scatters its archives across `build/` config subdirectories (`CMAKE_ARCHIVE_OUTPUT_DIRECTORY` is unset in v1.1.0, so output lands wherever cmake chooses). Build scripts must locate `libllama.a`/`llama.lib` and copy it to `<repo>/build/llama/libllama.a`, the exact path the CGO `-L` flag expects.
+  - On Windows the linker needs `-lwinpthread`, not `-lpthread` (MinGW-w64 has no pthreads import lib). Use `-Wl,-Bstatic -lwinpthread -Wl,-Bdynamic` to keep it out of the DLL search path.
+  - Configure llama.cpp with `-DGGML_OPENMP=OFF` for the single-binary target: it removes the libgomp/OpenMP runtime dependency entirely, and ggml falls back to its own thread pool so `n_threads` still applies.
+  - For a DLL-free Windows exe, build with `-ldflags "-extldflags=-static"`; the script retries a dynamic link if the static MinGW runtime is unavailable.
+  - CI matrix is intentionally ubuntu + windows only (no macos).

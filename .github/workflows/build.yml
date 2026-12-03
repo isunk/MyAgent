@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +25,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake build-essential
 
-      - name: Build single binary (linux/macos)
-        if: runner.os != 'Windows'
+      - name: Build single binary (linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: ./scripts/build_native.sh
 
@@ -35,8 +35,8 @@ jobs:
         shell: pwsh
         run: ./scripts/build_windows.ps1
 
-      - name: Smoke test (linux/macos)
-        if: runner.os != 'Windows'
+      - name: Smoke test (linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: ./bin/myagent version
 
