@@ -56,16 +56,19 @@ cmake -G $Generator -S $LlamaDir -B $BuildDir `
 Write-Host "[build] cmake build (jobs=$Jobs)"
 cmake --build $BuildDir --target llama -j $Jobs
 
-# llama.cpp scatters archives across config subdirectories, so pin the result at
-# the path the CGO LDFLAGS expect.
-$Archive = Get-ChildItem -Path $BuildDir -Recurse -Include "libllama.a", "llama.lib" -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-if (-not $Archive) {
-    throw "[build] ERROR: libllama archive not found under $BuildDir"
-}
+# llama.cpp scatters its archives across config subdirectories, so pin the
+# result at the path the CGO LDFLAGS expect.
 New-Item -ItemType Directory -Force -Path $LinkDir | Out-Null
-Copy-Item $Archive.FullName (Join-Path $LinkDir "libllama.a") -Force
-Write-Host "[build] static lib: $($Archive.FullName) -> $LinkDir\libllama.a"
+foreach ($lib in @("libllama.a", "libggml-cpu.a", "libggml-base.a", "libggml.a")) {
+    $Archive = Get-ChildItem -Path $BuildDir -Recurse -Filter $lib -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '[\\/]src[\\/]' } |
+        Select-Object -First 1
+    if (-not $Archive) {
+        throw "[build] ERROR: $lib not found under $BuildDir"
+    }
+    Copy-Item $Archive.FullName (Join-Path $LinkDir $lib) -Force
+    Write-Host "[build] static lib: $($Archive.FullName) -> $LinkDir\$lib"
+}
 
 Push-Location $Root
 try {

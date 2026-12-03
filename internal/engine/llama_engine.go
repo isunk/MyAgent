@@ -10,9 +10,9 @@ package engine
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../third_party/llama.cpp/include -I${SRCDIR}/../../third_party/llama.cpp/ggml/include
-#cgo linux LDFLAGS: -L${SRCDIR}/../../build/llama -llama -lstdc++ -lpthread -ldl -lm
-#cgo darwin LDFLAGS: -L${SRCDIR}/../../build/llama -llama -lstdc++ -lpthread -lm
-#cgo windows LDFLAGS: -L${SRCDIR}/../../build/llama -llama -lstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic -lm
+#cgo linux LDFLAGS: -Wl,--start-group ${SRCDIR}/../../build/llama/libllama.a ${SRCDIR}/../../build/llama/libggml-cpu.a ${SRCDIR}/../../build/llama/libggml-base.a ${SRCDIR}/../../build/llama/libggml.a -Wl,--end-group -lstdc++ -lpthread -ldl -lm
+#cgo darwin LDFLAGS: -Wl,--start-group ${SRCDIR}/../../build/llama/libllama.a ${SRCDIR}/../../build/llama/libggml-cpu.a ${SRCDIR}/../../build/llama/libggml-base.a ${SRCDIR}/../../build/llama/libggml.a -Wl,--end-group -lstdc++ -lpthread -lm
+#cgo windows LDFLAGS: -Wl,--start-group ${SRCDIR}/../../build/llama/libllama.a ${SRCDIR}/../../build/llama/libggml-cpu.a ${SRCDIR}/../../build/llama/libggml-base.a ${SRCDIR}/../../build/llama/libggml.a -Wl,--end-group -lstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic -lm
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>

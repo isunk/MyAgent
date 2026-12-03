@@ -40,13 +40,15 @@ cmake --build "${BUILD_DIR}" --target llama -j "${JOBS}"
 
 # 3. llama.cpp scatters its archives across config subdirectories, so pin the
 # result at the path the CGO LDFLAGS expect.
-ARCHIVE="$(find "${BUILD_DIR}" \( -name libllama.a -o -name llama.lib \) -print -quit)"
-if [ -z "${ARCHIVE}" ] || [ ! -f "${ARCHIVE}" ]; then
-    echo "[build] ERROR: libllama archive not found under ${BUILD_DIR}" >&2
-    exit 1
-fi
-cp -f "${ARCHIVE}" "${BUILD_DIR}/libllama.a"
-echo "[build] static lib: ${ARCHIVE} -> ${BUILD_DIR}/libllama.a"
+for lib in libllama.a libggml-cpu.a libggml-base.a libggml.a; do
+    ARCHIVE="$(find "${BUILD_DIR}" -path '*/src/*' -name "${lib}" -print -quit)"
+    if [ -z "${ARCHIVE}" ] || [ ! -f "${ARCHIVE}" ]; then
+        echo "[build] ERROR: ${lib} not found under ${BUILD_DIR}" >&2
+        exit 1
+    fi
+    cp -f "${ARCHIVE}" "${BUILD_DIR}/${lib}"
+    echo "[build] static lib: ${ARCHIVE} -> ${BUILD_DIR}/${lib}"
+done
 
 # 4. Build the Go agent with the llama engine.
 echo "[build] go build -tags llama"

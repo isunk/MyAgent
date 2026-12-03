@@ -85,3 +85,13 @@ Entries discovered by the Agent during task execution should follow this format:
   - The Windows library build uses `build\llama-win-mingw` and copies the archive into `build\llama\libllama.a`, so no stale CMakeCache from another generator is ever reused.
   - The CGO LDFLAGS must list `-lstdc++` explicitly, right after `-llama`: go invokes gcc (not g++) as the external linker, so the C++ runtime is never pulled in automatically. Without it the link fails on `operator new`, `operator delete` and `__gxx_personality_seh0`.
   - The library flag spelling is `-llama` (dash + "llama"). It was mistyped as `-lllama`, which makes ld look for `liblllama.a` and fail with "cannot find" while looking plausible in a log.
+
+[Project Knowledge Summary]
+- Date: 2026-12-03
+- Context: Discovered by Agent while compiling llama.cpp and linking the CGO engine locally in the sandbox
+- Category: Build Methods
+- Instructions:
+  - libllama.a alone is not enough: it references ggml symbols, so the link must also include `libggml-cpu.a`, `libggml-base.a` and `libggml.a` in a single `-Wl,--start-group ... -Wl,--end-group`.
+  - Reference the archives by absolute path in the cgo LDFLAGS (`${SRCDIR}/../../build/llama/libllama.a` etc.), not via `-L ... -llama`. In this sandbox the `-l` library search fails to find the 58MB archive (while the same archive links fine when passed by path), which is a `-l`-search quirk under the memory-constrained overlay, not a code bug.
+  - llama.cpp builds here at `-O0 -g0 -j1 -DGGML_OPENMP=OFF` within ~575MB peak; `go build -tags llama` then links to a runnable `bin/myagent` (the binary answers `version`). Real inference still needs the 503MB GGUF, which does not fit the ~243MB free.
+  - The cmake generator on this box is "Unix Makefiles" (single-config); archives land under `build/llama/src/` and `build/llama/ggml/src/`, so build scripts copy them to `build/llama/`.
