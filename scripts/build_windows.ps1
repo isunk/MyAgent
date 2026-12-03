@@ -1,7 +1,11 @@
 # Builds a single self-contained MyAgent.exe with in-process llama.cpp
-# inference on Windows (native MSVC or MinGW toolchain). Run from a Developer
-# PowerShell or a shell with cmake + a C/C++ compiler on PATH. The Go binary
-# links a static libllama and needs no Python at runtime.
+# inference on Windows. Requires MinGW (gcc/g++) plus either ninja or
+# mingw32-make on PATH. The Go binary links a static libllama and needs no
+# Python at runtime.
+#
+# The llama.cpp library MUST be built with MinGW here: go build links through
+# gcc on Windows, so a libllama compiled by MSVC (cl.exe) exposes MSVC C++
+# runtime symbols that the MinGW linker cannot resolve.
 #
 # Usage: .\scripts\build_windows.ps1 [-LlamaVersion v1.1.0] [-Jobs N]
 param(
@@ -12,7 +16,21 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $LlamaDir = Join-Path $Root "third_party\llama.cpp"
-$BuildDir = Join-Path $Root "build\llama"
+$BuildDir = Join-Path $Root "build\llama-win-mingw"
+$LinkDir = Join-Path $Root "build\llama"
+
+if (-not (Get-Command g++ -ErrorAction SilentlyContinue)) {
+    throw "[build] g++ not found on PATH; install MinGW-w64 first"
+}
+
+# Prefer ninja, fall back to the MinGW make program.
+if (Get-Command ninja -ErrorAction SilentlyContinue) {
+    $Generator = "Ninja"
+} elseif (Get-Command mingw32-make -ErrorAction SilentlyContinue) {
+    $Generator = "MinGW Makefiles"
+} else {
+    throw "[build] neither ninja nor mingw32-make found on PATH"
+}
 
 Write-Host "[build] fetching llama.cpp $LlamaVersion"
 if (-not (Test-Path (Join-Path $LlamaDir ".git"))) {
@@ -20,11 +38,13 @@ if (-not (Test-Path (Join-Path $LlamaDir ".git"))) {
     git clone --depth 1 --branch $LlamaVersion https://github.com/ggml-org/llama.cpp.git $LlamaDir
 }
 
-Write-Host "[build] cmake configure"
+Write-Host "[build] cmake configure (generator=$Generator, MinGW gcc)"
 # OpenMP off so the binary carries no libgomp/OMP dependency; ggml uses its own
-# thread pool instead.
-cmake -S $LlamaDir -B $BuildDir `
+# thread pool instead. C/CXX compilers are pinned to MinGW gcc on purpose.
+cmake -G $Generator -S $LlamaDir -B $BuildDir `
     -DCMAKE_BUILD_TYPE=Release `
+    -DCMAKE_C_COMPILER=gcc `
+    -DCMAKE_CXX_COMPILER=g++ `
     -DBUILD_SHARED_LIBS=OFF `
     -DLLAMA_BUILD_TESTS=OFF `
     -DLLAMA_BUILD_EXAMPLES=OFF `
@@ -34,7 +54,7 @@ cmake -S $LlamaDir -B $BuildDir `
     -DGGML_OPENMP=OFF
 
 Write-Host "[build] cmake build (jobs=$Jobs)"
-cmake --build $BuildDir --target llama --config Release -j $Jobs
+cmake --build $BuildDir --target llama -j $Jobs
 
 # llama.cpp scatters archives across config subdirectories, so pin the result at
 # the path the CGO LDFLAGS expect.
@@ -43,8 +63,9 @@ $Archive = Get-ChildItem -Path $BuildDir -Recurse -Include "libllama.a", "llama.
 if (-not $Archive) {
     throw "[build] ERROR: libllama archive not found under $BuildDir"
 }
-Copy-Item $Archive.FullName (Join-Path $BuildDir "libllama.a") -Force
-Write-Host "[build] static lib: $($Archive.FullName) -> $BuildDir\libllama.a"
+New-Item -ItemType Directory -Force -Path $LinkDir | Out-Null
+Copy-Item $Archive.FullName (Join-Path $LinkDir "libllama.a") -Force
+Write-Host "[build] static lib: $($Archive.FullName) -> $LinkDir\libllama.a"
 
 Push-Location $Root
 try {

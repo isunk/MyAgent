@@ -45,7 +45,9 @@ worker -> {"id":1,"text":"...","gen_tokens":42,"seconds":31.2,"tokens_per_second
 
 **A. 单二进制（llama.cpp 进程内推理，推荐部署）**
 
-前置：Go 1.25+、cmake、C/C++ 工具链。构建 llama.cpp 静态库并链接，产物无需 Python。
+前置：Go 1.25+、cmake、C/C++ 工具链（Windows 需 MinGW gcc/g++ 与 ninja 或
+mingw32-make；llama.cpp 必须与 go build 使用同一工具链）。构建 llama.cpp 静态库
+并链接，产物无需 Python。
 
 ```bash
 ./scripts/build_native.sh        # Linux/macOS → bin/myagent

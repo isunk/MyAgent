@@ -81,3 +81,5 @@ Entries discovered by the Agent during task execution should follow this format:
   - Configure llama.cpp with `-DGGML_OPENMP=OFF` for the single-binary target: it removes the libgomp/OpenMP runtime dependency entirely, and ggml falls back to its own thread pool so `n_threads` still applies.
   - For a DLL-free Windows exe, build with `-ldflags "-extldflags=-static"`; the script retries a dynamic link if the static MinGW runtime is unavailable.
   - CI matrix is intentionally ubuntu + windows only (no macos).
+  - On Windows the cmake generator must be forced (Ninja or MinGW Makefiles) with `-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++`. Otherwise cmake picks the Visual Studio generator, libllama.a carries MSVC C++ ABI symbols, and the MinGW linker go build invokes cannot resolve them (`std::exception`, `std::bad_alloc`, `type_info`).
+  - The Windows library build uses `build\llama-win-mingw` and copies the archive into `build\llama\libllama.a`, so no stale CMakeCache from another generator is ever reused.
