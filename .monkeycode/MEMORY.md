@@ -59,3 +59,14 @@ Entries discovered by the Agent during task execution should follow this format:
 - Instructions:
   - This environment runs Go 1.25, where `os.Pipe()` returns `(*File, *File, error)` (two file handles plus the error). Code written against the older two-return-value signature fails to compile.
   - `go build ./...`, `go vet ./...` and `go test ./internal/...` are the standing verification set; the legacy packages (llm, gguf, memory, tools, modelreg) still compile and pass their tests even though the slim agent does not import them.
+
+[Project Knowledge Summary]
+- Date: 2026-12-03
+- Context: Discovered by Agent while adding the in-process llama.cpp backend and the single-binary build path
+- Category: Build Methods
+- Instructions:
+  - Single-binary route: `./scripts/build_native.sh` (Linux/macOS) or `scripts/build_windows.ps1` (Windows). Both fetch llama.cpp v1.1.0, build the static `llama` target with shared libs and tests/examples/server/tools off, then `go build -tags llama -o bin/myagent ./cmd/agent`.
+  - Engine selection is a Go build tag, not a runtime flag: default builds use pyllm, `-tags llama` enables the CGO llama.cpp engine. `config.json` `engine` field selects between the two at runtime only when the tag was built in.
+  - llama.cpp v1.1.0 has removed the deprecated batch API: link against `llama_batch_ext_init/add_token/set_pos` plus `llama_process`, not `llama_batch_*`/`llama_decode`. Building against the removed names fails at link time.
+  - `.github/workflows/build.yml` builds the three OS matrix natively (no cross-compilation) and smoke-tests each artifact with `<binary> version`.
+  - Windows cross-compilation from this Linux sandbox is unavailable: no mingw toolchain is installed, so the Windows artifact can only come from the windows runner.
