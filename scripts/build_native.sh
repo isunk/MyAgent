@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Builds a single self-contained MyAgent binary with in-process llama.cpp
+# inference. Produces bin/myagent (Linux/macOS). For Windows run
+# scripts/build_windows.ps1. The llama.cpp C++ build runs here, so this needs
+# cmake + a C/C++ toolchain; the Go binary links a static libllama and needs no
+# Python at runtime.
+#
+# Usage: build_native.sh [--llama-version V] [--jobs N]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LLAMA_VERSION="${LLAMA_VERSION:-v1.1.0}"
+LLAMA_DIR="${ROOT}/third_party/llama.cpp"
+BUILD_DIR="${ROOT}/build/llama"
+JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+
+# 1. Fetch llama.cpp at the pinned tag if not already present.
+if [ ! -d "${LLAMA_DIR}/.git" ]; then
+    echo "[build] fetching llama.cpp ${LLAMA_VERSION}"
+    mkdir -p "${ROOT}/third_party"
+    git clone --depth 1 --branch "${LLAMA_VERSION}" \
+        https://github.com/ggml-org/llama.cpp.git "${LLAMA_DIR}"
+fi
+
+# 2. Build the static llama library.
+echo "[build] cmake configure"
+cmake -S "${LLAMA_DIR}" -B "${BUILD_DIR}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DLLAMA_BUILD_SERVER=OFF \
+    -DLLAMA_BUILD_TOOLS=OFF \
+    -DGGML_NATIVE=OFF
+
+echo "[build] cmake build (jobs=${JOBS})"
+cmake --build "${BUILD_DIR}" --target llama -j "${JOBS}"
+
+# 3. Build the Go agent with the llama engine.
+echo "[build] go build -tags llama"
+cd "${ROOT}"
+CGO_CFLAGS="-I${LLAMA_DIR}/include -I${LLAMA_DIR}/ggml/include" \
+go build -tags llama -o bin/myagent ./cmd/agent
+
+echo "[build] done: ${ROOT}/bin/myagent"

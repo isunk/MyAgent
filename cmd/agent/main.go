@@ -101,9 +101,18 @@ func open(cfg config.Config) (*app, error) {
 
 // buildEngine constructs the configured inference backend.
 func buildEngine(cfg config.Config) (engine.Engine, error) {
-	switch strings.ToLower(cfg.Engine) {
-	case "pyllm", "":
-		return engine.NewPyLLM(engine.PyLLMConfig{
+	return engine.NewBackend(cfg.Engine,
+		engine.LlamaConfig{
+			Model:       cfg.ResolveModel(),
+			Nctx:        cfg.ContextSize,
+			NBatch:      32,
+			Threads:     cfg.Threads,
+			Temperature: float64(cfg.Temperature),
+			TopP:        0.9,
+			TopK:        40,
+			Stop:        []string{chat.End},
+		},
+		engine.PyLLMConfig{
 			Python:      cfg.EngineBinary,
 			Model:       cfg.ResolveModel(),
 			Nctx:        cfg.ContextSize,
@@ -115,9 +124,6 @@ func buildEngine(cfg config.Config) (engine.Engine, error) {
 			Stop:        []string{chat.End},
 			ExtraDirs:   cfg.ExtraDirs,
 		})
-	default:
-		return nil, fmt.Errorf("unknown engine %q (supported: pyllm)", cfg.Engine)
-	}
 }
 
 // startEngine warms up backends that need it, so a broken backend fails at

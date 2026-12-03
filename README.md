@@ -1,62 +1,67 @@
-# MyAgent — 离线 AI Agent（llama-cpp-python + qwen3.5-0.8b 路线）
+# MyAgent — 离线 AI Agent（qwen3.5-0.8b）
 
-完全离线、纯 CPU 的极简 AI Agent。本分支只实现两项能力：**chat** 与 **rag**。
+完全离线、纯 CPU 的极简 AI Agent，提供 **chat** 与 **RAG** 两项能力。推理后端可插拔：
+默认 `pyllm`（常驻 Python worker 加载 GGUF，Go 经 stdio 行分隔 JSON 驱动，权重只加载一次），
+部署可选 `llama`（进程内 llama.cpp，编译成单二进制、免 Python 运行时）。
 
-推理不在 Go 进程内完成：一个常驻 Python worker 加载 GGUF 权重，Go 侧通过 stdio
-用行分隔 JSON 驱动它。模型只加载一次，多轮对话复用同一份已加载的权重。
+## 原理
 
-## 为什么是这条路线
-
-- **模型选择**：直接运行 `qwen3.5-0.8b-q4_k_m.gguf`（532 MB），无需转换权重格式。
-- **零 CGO**：不再在 Go 里嵌入 llama.cpp，因此不需要 cmake 静态库、不触发
-  repack 大内存阶段，构建链只依赖 Go 与 Python。
-- **权重只载入一次**：按实测加载约 32-56s，若每轮重启解释器会把这笔开销乘以
-  轮数。常驻 worker 把这笔开销固定为一次性成本。
-- **依赖最小**：worker 只用 `llama_cpp.Llama` 的 `create_completion`，无需
-  fastapi/uvicorn 这类 server 依赖，也不监听端口。
+- **模型**：直接运行 `Huihui-Qwen3.5-0.8B-abliterated.Q4_K_M.gguf`（约 503 MB，qwen3.5-0.8b
+  去审查版），无需转换权重格式。
+- **pyllm 后端**：Go 进程不嵌入 llama.cpp；worker 只用 `llama_cpp.Llama.create_completion`，
+  不依赖 fastapi/uvicorn。模型加载约 32-56s，常驻进程把开销固定为一次性成本。
+- **llama 后端**：llama.cpp 以静态库链入 Go（`-tags llama`），生成在进程内完成，产物为
+  单二进制，无 Python、无外部进程；构建需 cmake + C/C++ 工具链（见编译）。
 
 ## 架构
 
 ```
-cmd/agent            serve / chat / rag 子命令
-internal/engine      可插拔推理后端接口 + PyLLM 实现 + 内嵌 worker 脚本
+cmd/agent            serve / chat / rag / version 子命令
+internal/config      JSON 配置加载
+internal/engine      Engine 接口 + PyLLM（嵌入 worker 脚本）+ Llama（CGO，-tags llama）
 internal/chat        会话历史 + Qwen3 chat 模板渲染（不含分词与权重）
 internal/agent       chat + RAG 回复循环
 internal/rag         TF-IDF + 余弦相似度知识库（CJK 二元组分词）
 internal/server      OpenAI 兼容 HTTP API + 知识库管理端点
-internal/config      JSON 配置
-scripts/             llama-cpp-python 环境准备脚本
+scripts/             llama-cpp-python 环境准备 + 单二进制构建脚本
+.github/workflows    三平台单二进制 CI 矩阵
+data/models/         GGUF 权重与注册表 .registry.json
 ```
 
-协议：Go 写入一行 JSON 请求，worker 返回一行 JSON 响应；worker 先报告
-`ready`，Go 才接受请求。请求失败不会终止 worker。
+**数据流（pyllm）**：Go 写入一行 JSON 请求，worker 返回一行 JSON 响应。worker 先上报
+`ready`，Go 才接受请求；单次失败不终止 worker。Go 侧渲染完整多轮历史，会话状态
+始终由 Go 拥有。
 
 ```
-Go -> {"ready 配置}                 # model / n_ctx / n_batch / n_threads
+Go -> {"model","n_ctx","n_batch","n_threads"}
 worker -> {"ready":true,"load_seconds":55.9}
-Go -> {"id":1,"prompt":"...","max_tokens":160,"temperature":0,"stop":[...]}
+Go -> {"id":1,"prompt":"...","max_tokens":160,"temperature":0,"stop":["..."]}
 worker -> {"id":1,"text":"...","gen_tokens":42,"seconds":31.2,"tokens_per_second":1.35}
 ```
 
-Go 侧渲染完整多轮历史，会话状态始终由 Go 拥有。
+## 编译
 
-## 快速开始
+两种后端，按需选择。默认 `pyllm`（构建轻、开发用）；`llama` 出单二进制（部署用）。
+
+**A. 单二进制（llama.cpp 进程内推理，推荐部署）**
+
+前置：Go 1.25+、cmake、C/C++ 工具链。构建 llama.cpp 静态库并链接，产物无需 Python。
 
 ```bash
-# 1. 准备 Python 推理后端
-./scripts/setup_pyllm.sh all
+./scripts/build_native.sh        # Linux/macOS → bin/myagent
+# Windows（PowerShell）→ bin/myagent.exe
+./scripts/build_windows.ps1
+```
 
-# 2. 构建并启动 HTTP 服务
+CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows/macos 三平台各自产出单二进制产物。`config.json` 里把 `engine` 设为 `llama`。
+
+**B. Python worker（默认，开发/受限环境）**
+
+前置：Go 1.25+、Python 3、cmake（构建 llama-cpp-python 用）。
+
+```bash
+./scripts/setup_pyllm.sh all     # 安装后端并构建 bin/myagent
 go build -o bin/myagent ./cmd/agent
-./bin/myagent serve -c config.json
-
-# 3. 交互式聊天
-./bin/myagent chat -c config.json
-
-# 4. 知识库管理
-./bin/myagent rag add --file notes.md --source notes
-./bin/myagent rag search "查询文本"
-./bin/myagent rag list
 ```
 
 若 llama-cpp-python 装在隔离目录，在 `config.json` 里设置：
@@ -65,31 +70,54 @@ go build -o bin/myagent ./cmd/agent
 "extra_dirs": ["data/pydeps"]
 ```
 
-也可直接用环境变量 `PYTHONPATH` 指向已安装的目录。
+也可用环境变量 `PYTHONPATH` 指向已安装目录。
 
-## HTTP API
+## 配置
+
+`config.json` 关键字段：
+
+| 字段 | 说明 |
+|---|---|
+| `data_dir` | 运行时数据目录（models、kb） |
+| `listen_addr` | HTTP API 监听地址 |
+| `engine` | 推理后端：`pyllm`（Python worker）或 `llama`（进程内 llama.cpp，需 `-tags llama`） |
+| `engine_binary` | Python 解释器 |
+| `model` | GGUF 权重文件名（相对 `data_dir/models`） |
+| `extra_dirs` | 追加到 PYTHONPATH 的隔离目录 |
+| `context_size` / `threads` / `max_tokens` / `temperature` | 上下文、线程、输出上限、采样温度 |
+| `rag_enabled` / `rag_top_k` | RAG 开关与检索条数 |
+
+## 使用教程
+
+```bash
+# 启动 HTTP API（默认 127.0.0.1:11434）
+./bin/myagent serve -c config.json
+
+# 交互式聊天（输入 exit 退出）
+./bin/myagent chat -c config.json
+
+# 知识库管理
+./bin/myagent rag add --file notes.md --source notes   # 导入（--file - 读 stdin）
+./bin/myagent rag search "查询文本"                     # 检索（--top-k N）
+./bin/myagent rag list                                  # 统计分块数
+```
+
+### HTTP API
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/v1/chat/completions` | OpenAI 兼容对话，SSE 流式返回 |
-| GET  | `/v1/models` | 模型列表 |
+| GET | `/v1/models` | 模型列表 |
 | POST | `/v1/chat/reset` | 清空会话（可传 `system`） |
 | POST | `/rag/add` | 导入知识（`text`/`source`/`chunk_size`） |
 | POST | `/rag/search` | 检索（`query`/`top_k`） |
-| GET  | `/health` | 健康检查，含后端加载状态 |
+| GET | `/health` | 健康检查，含后端加载状态 |
 
-## 实测数据（本环境）
+## 性能参考
 
 | 阶段 | 耗时 | 峰值内存 |
 |---|---|---|
 | 模型加载 | 55.9s | 666 MB（含 Go 进程） |
 | 60 token 生成 | 58.8s | 同上 |
 
-内存被虚拟化 balloon 占用约 6.3 GB，可用约 200-400 MB 且波动。
-`threads` 保持 1：cgroup 配额 2 核，且受限环境下多线程反而更慢。
-
-## 构建
-
-```bash
-go build -o bin/myagent ./cmd/agent
-```
+`threads` 保持 1：本环境 cgroup 配额 2 核，受限环境下多线程反而更慢。

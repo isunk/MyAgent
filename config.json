@@ -3,7 +3,7 @@
   "listen_addr": "127.0.0.1:11434",
   "engine": "pyllm",
   "engine_binary": "python3",
-  "model": "qwen3.5-0.8b-q4_k_m.gguf",
+  "model": "Huihui-Qwen3.5-0.8B-abliterated.Q4_K_M.gguf",
   "extra_dirs": [],
   "context_size": 1024,
   "threads": 1,
