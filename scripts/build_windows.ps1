@@ -59,15 +59,28 @@ cmake --build $BuildDir --target llama -j $Jobs
 # llama.cpp scatters its archives across config subdirectories, so pin the
 # result at the path the CGO LDFLAGS expect.
 New-Item -ItemType Directory -Force -Path $LinkDir | Out-Null
-foreach ($lib in @("libllama.a", "libggml-cpu.a", "libggml-base.a", "libggml.a")) {
-    $Archive = Get-ChildItem -Path $BuildDir -Recurse -Filter $lib -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '[\\/]src[\\/]' } |
-        Select-Object -First 1
-    if (-not $Archive) {
-        throw "[build] ERROR: $lib not found under $BuildDir"
+# CMake prefixes "lib" to Unix static libs but leaves Windows archives unprefixed
+# (ggml-cpu.a instead of libggml-cpu.a), so accept both spellings and pin every
+# archive at the exact filename the CGO LDFLAGS reference.
+$ArchiveAliases = [ordered]@{
+    "libllama.a"     = @("libllama.a", "llama.lib")
+    "libggml-cpu.a"  = @("libggml-cpu.a", "ggml-cpu.a")
+    "libggml-base.a" = @("libggml-base.a", "ggml-base.a")
+    "libggml.a"      = @("libggml.a", "ggml.a")
+}
+foreach ($pinned in $ArchiveAliases.Keys) {
+    $Source = $null
+    foreach ($alias in $ArchiveAliases[$pinned]) {
+        $Source = Get-ChildItem -Path $BuildDir -Recurse -Filter $alias -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '[\\/]src[\\/]' } |
+            Select-Object -First 1
+        if ($Source) { break }
     }
-    Copy-Item $Archive.FullName (Join-Path $LinkDir $lib) -Force
-    Write-Host "[build] static lib: $($Archive.FullName) -> $LinkDir\$lib"
+    if (-not $Source) {
+        throw "[build] ERROR: $pinned not found under $BuildDir"
+    }
+    Copy-Item $Source.FullName (Join-Path $LinkDir $pinned) -Force
+    Write-Host "[build] static lib: $($Source.FullName) -> $LinkDir\$pinned"
 }
 
 Push-Location $Root

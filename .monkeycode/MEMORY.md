@@ -69,7 +69,7 @@ Entries discovered by the Agent during task execution should follow this format:
   - Engine selection is a Go build tag, not a runtime flag: default builds use pyllm, `-tags llama` enables the CGO llama.cpp engine. `config.json` `engine` field selects between the two at runtime only when the tag was built in.
   - llama.cpp v1.1.0 has removed the deprecated batch API: link against `llama_batch_ext_init/add_token/set_pos` plus `llama_process`, not `llama_batch_*`/`llama_decode`. Building against the removed names fails at link time.
   - `.github/workflows/build.yml` builds the three OS matrix natively (no cross-compilation) and smoke-tests each artifact with `<binary> version`.
-  - Windows cross-compilation from this Linux sandbox is unavailable: no mingw toolchain is installed, so the Windows artifact can only come from the windows runner.
+  - Windows can be cross-compiled from this sandbox: `gcc-mingw-w64-x86-64`/`g++-mingw-w64-x86-64` (Debian 12.2.0) are installed. Use the `-posix` variants (`x86_64-w64-mingw32-g++-posix`) because ggml's thread pool needs `std::thread`, which the `win32` threading model lacks.
 
 [Project Knowledge Summary]
 - Date: 2026-12-03
@@ -95,3 +95,12 @@ Entries discovered by the Agent during task execution should follow this format:
   - Reference the archives by absolute path in the cgo LDFLAGS (`${SRCDIR}/../../build/llama/libllama.a` etc.), not via `-L ... -llama`. In this sandbox the `-l` library search fails to find the 58MB archive (while the same archive links fine when passed by path), which is a `-l`-search quirk under the memory-constrained overlay, not a code bug.
   - llama.cpp builds here at `-O0 -g0 -j1 -DGGML_OPENMP=OFF` within ~575MB peak; `go build -tags llama` then links to a runnable `bin/myagent` (the binary answers `version`). Real inference still needs the 503MB GGUF, which does not fit the ~243MB free.
   - The cmake generator on this box is "Unix Makefiles" (single-config); archives land under `build/llama/src/` and `build/llama/ggml/src/`, so build scripts copy them to `build/llama/`.
+
+[Project Knowledge Summary]
+- Date: 2026-12-03
+- Context: Discovered by Agent while cross-compiling llama.cpp for Windows with the local MinGW toolchain
+- Category: Troubleshooting & Debugging
+- Instructions:
+  - The Windows single-binary link failure is an archive *naming* problem: CMake prefixes `lib` on Unix but leaves Windows archives unprefixed, so ggml builds `ggml-cpu.a`, `ggml-base.a`, `ggml.a`, while llama keeps its own `libllama.a`. The CGO LDFLAGS reference `libggml-*.a`, which do not exist on Windows. `build_windows.ps1` therefore maps alternate spellings (`libX.a` then `X.a`) onto the pinned `libX.a` filenames.
+  - Debian's mingw-w64 headers (12.2.0) do not define llama.cpp v1.1.0's `THREAD_POWER_THROTTLING_STATE`/`_CURRENT_VERSION`/`_EXECUTION_SPEED` in `ggml-cpu.c`; they are `PROCESS_POWER_THROTTLING_*` in the Windows SDK. The GitHub runner's winlibs mingw ships the aliases. Only for *local* Debian-mingw cross-compiles, shim them via `-DTHREAD_POWER_THROTTLING_STATE=PROCESS_POWER_THROTTLING_STATE` (and the two constants); do not add this to the repo, since CI's headers already have them.
+  - A Windows `.exe` has been cross-built and verified locally: configure llama.cpp with `-DCMAKE_SYSTEM_NAME=Windows` + the mingw `-posix` compilers, then `GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc-posix go build -tags llama`. This reproduces the real CI link step and is the fastest way to iterate on Windows failures when the CI log is unreadable (the log endpoint returns 403 without a token).
