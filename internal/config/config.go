@@ -42,8 +42,8 @@ func Default() Config {
 	return Config{
 		DataDir:      "data",
 		ListenAddr:   "127.0.0.1:11434",
-		Engine:       "asmllm",
-		EngineBinary: "build/asm-llm",
+		Engine:       DefaultEngine,
+		EngineBinary: "python3",
 		Model:        "",
 		ContextSize:  1024,
 		Threads:      2,
