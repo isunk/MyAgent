@@ -93,6 +93,9 @@ jobs:
         run: |
           # Flatten whatever layout download-artifact produced into release/ root.
           find release -type f \( -name myagent -o -name myagent.exe \) -exec sh -c 'mv -f "$1" release/$(basename "$1")' _ {} \; 2>/dev/null || true
+          # download-artifact does not preserve the executable bit; restore it
+          # before packing so the smoke test and released binary run.
+          chmod +x release/myagent release/myagent.exe 2>/dev/null || true
           ls -la release/
           UPX=/tmp/upx-4.2.4-amd64_linux/upx
           for f in release/myagent release/myagent.exe; do
