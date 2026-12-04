@@ -108,7 +108,10 @@ static int myagent_llama_generate(
 				llama_batch_ext_set_output_logits(batch, idx, true);
 			}
 		}
-		int rc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_ENCODE, batch);
+		// The model is decoder-only, so prompt prefill is a decode pass. The
+		// ENCODE type is reserved for encoder-decoder models and builds a
+		// graph with no memory context, which crashes a decoder model.
+		int rc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
 		llama_batch_ext_free(batch);
 		if (rc != 0) { free(toks); return -1; }
 		done += n_chunk;
@@ -119,11 +122,24 @@ static int myagent_llama_generate(
 	for (int i = 0; i < max_tokens; i++) {
 		llama_token tok = llama_sampler_sample(h->smpl, h->ctx, -1);
 		if (llama_vocab_is_eog(h->vocab, tok)) break;
+		llama_sampler_accept(h->smpl, tok);
+
+		// Decode the sampled token so the next sample reads fresh logits.
+		struct llama_batch_ext * gb = llama_batch_ext_init(h->ctx);
+		int32_t gidx = llama_batch_ext_add_token(gb, 0, tok);
+		if (gidx >= 0) {
+			llama_pos gpos = (llama_pos) (n_tok + i);
+			llama_batch_ext_set_pos(gb, gidx, &gpos);
+			llama_batch_ext_set_output_logits(gb, gidx, true);
+		}
+		int grc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_DECODE, gb);
+		llama_batch_ext_free(gb);
+		if (grc != 0) break;
 
 		char piece[128];
 		int n = llama_token_to_piece(h->vocab, tok, piece, (int32_t) sizeof(piece), 0, false);
 		if (n < 0) n = llama_token_to_piece(h->vocab, tok, piece, -n, 0, false);
-		if (n <= 0) { llama_sampler_accept(h->smpl, tok); continue; }
+		if (n <= 0) continue;
 		if (out_len + n > out_cap) break;
 
 		memcpy(out + out_len, piece, (size_t) n);
@@ -138,7 +154,6 @@ static int myagent_llama_generate(
 			}
 		}
 		if (stop_len > 0) { out_len -= stop_len; break; }
-		llama_sampler_accept(h->smpl, tok);
 	}
 	return out_len;
 }
