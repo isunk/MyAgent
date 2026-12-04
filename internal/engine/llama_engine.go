@@ -159,10 +159,12 @@ type Llama struct {
 	embedTemp string
 }
 
-// NewLlama validates the configuration.
+// NewLlama validates the configuration. An empty Model is allowed when the
+// binary was built with an embedded model (the default), since the embedded
+// GGUF is then used at Start; otherwise a path must be supplied.
 func NewLlama(cfg LlamaConfig) (*Llama, error) {
-	if cfg.Model == "" {
-		return nil, errors.New("engine: GGUF model path is empty")
+	if cfg.Model == "" && !hasEmbeddedModel() {
+		return nil, errors.New("engine: GGUF model path is empty (set --model or build with llama_embed)")
 	}
 	if cfg.Nctx <= 0 {
 		cfg.Nctx = 1024
@@ -244,13 +246,30 @@ func (e *Llama) startLocked(ctx context.Context) error {
 		return err
 	}
 
-	// When the binary was built with `-tags llama_embed` the GGUF is baked in.
-	// llama.cpp v1.1.0 only loads from a file path, so materialize the embedded
-	// bytes to a temp file and load from there.
-	modelPath := e.cfg.Model
-	if b, _, err := embeddedModelBytes(); err != nil {
-		return fmt.Errorf("engine: read embedded model: %w", err)
-	} else if b != nil {
+	// Model selection priority:
+	//  1. An explicitly requested external GGUF (`--model`) always wins.
+	//  2. Otherwise the built-in model (`-tags llama_embed`) is the default.
+	//  3. Otherwise fall back to the configured model path (config.json).
+	//  4. Nothing available: error.
+	var modelPath string
+	useEmbedded := false
+
+	switch {
+	case e.cfg.ModelExplicit && e.cfg.Model != "":
+		modelPath = e.cfg.Model
+	case hasEmbeddedModel():
+		useEmbedded = true
+	case e.cfg.Model != "":
+		modelPath = e.cfg.Model
+	default:
+		return errors.New("engine: no GGUF model available (set --model or build with llama_embed)")
+	}
+
+	if useEmbedded {
+		b, _, err := embeddedModelBytes()
+		if err != nil {
+			return fmt.Errorf("engine: read embedded model: %w", err)
+		}
 		tmp, err := os.CreateTemp("", "myagent-embedded-*.gguf")
 		if err != nil {
 			return fmt.Errorf("engine: create temp model file: %w", err)
@@ -285,7 +304,7 @@ func (e *Llama) startLocked(ctx context.Context) error {
 			os.Remove(e.embedTemp)
 			e.embedTemp = ""
 		}
-		return fmt.Errorf("engine: failed to load model %s", e.cfg.Model)
+		return fmt.Errorf("engine: failed to load model %s", modelPath)
 	}
 	e.handle = h
 	e.start = true
@@ -297,7 +316,7 @@ func (e *Llama) Describe() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	label := e.cfg.Model
-	if hasEmbeddedModel() {
+	if hasEmbeddedModel() && !e.cfg.ModelExplicit {
 		label = "embedded model"
 	}
 	if !e.start {

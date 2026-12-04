@@ -60,11 +60,13 @@ for lib in libllama.a libggml-cpu.a libggml-base.a libggml.a; do
     echo "[build] static lib: ${ARCHIVE} -> ${BUILD_DIR}/${lib}"
 done
 
-# 4. Build the Go agent with the llama engine. With --embed-model the GGUF is
-# staged under internal/engine/models/ and compiled into the binary (tag
-# llama_embed); otherwise the binary loads the model from its configured path.
+# 4. Build the Go agent with the llama engine. The GGUF is staged under
+# internal/engine/models/ and compiled into the binary (tag llama_embed) when
+# `--embed-model` is passed OR a .gguf model is present under data/models; the
+# built-in model is then the default. Otherwise the binary loads the model from
+# its configured path.
 GO_TAGS="llama"
-if [ "$EMBED_MODEL" = "1" ]; then
+if [ "$EMBED_MODEL" = "1" ] || ls "${ROOT}"/data/models/*.gguf >/dev/null 2>&1; then
     echo "[build] embedding GGUF model"
     mkdir -p "${ROOT}/internal/engine/models"
     if ! cp -f "${ROOT}"/data/models/*.gguf "${ROOT}/internal/engine/models/" 2>/dev/null; then

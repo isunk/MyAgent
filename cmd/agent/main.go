@@ -54,14 +54,16 @@ func usage() {
 	fmt.Println(`MyAgent - offline AI agent (chat + RAG)
 
 用法:
-  myagent serve      [-c config.json] [--addr :11434]   启动 HTTP API
-  myagent chat       [-c config.json]                  交互式命令行聊天
+  myagent serve      [-c config.json] [--addr :11434] [--model model.gguf]   启动 HTTP API
+  myagent chat       [-c config.json] [--model model.gguf]                  交互式命令行聊天
   myagent rag add    [--file PATH | -] [--source NAME]  导入知识
   myagent rag search <query> [--top-k N]               检索知识
   myagent rag list                                  统计知识库
   myagent version
 
-完全离线，纯 CPU，权重由外部推理后端加载。`)
+完全离线，纯 CPU。llama 构建（-tags llama）默认使用内置于二进制的模型，
+零参数零外部文件即可启动；--model 指定外部 GGUF 时改用外部模型。
+pyllm 构建（默认）需由配置文件指定模型路径。`)
 }
 
 type app struct {
@@ -103,8 +105,9 @@ func open(cfg config.Config) (*app, error) {
 func buildEngine(cfg config.Config) (engine.Engine, error) {
 	return engine.NewBackend(cfg.Engine,
 		engine.LlamaConfig{
-			Model:       cfg.ResolveModel(),
-			Nctx:        cfg.ContextSize,
+			Model:         cfg.ResolveModel(),
+			ModelExplicit: cfg.ModelExplicit,
+			Nctx:          cfg.ContextSize,
 			NBatch:      32,
 			Threads:     cfg.Threads,
 			Temperature: float64(cfg.Temperature),
@@ -140,6 +143,7 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	cfgPath := fs.String("c", "config.json", "config file")
 	addr := fs.String("addr", "", "listen address override")
+	model := fs.String("model", "", "external GGUF model path (overrides the built-in model)")
 	fs.Parse(args)
 
 	cfg, err := config.Load(*cfgPath)
@@ -148,6 +152,10 @@ func cmdServe(args []string) error {
 	}
 	if *addr != "" {
 		cfg.ListenAddr = *addr
+	}
+	if *model != "" {
+		cfg.Model = *model
+		cfg.ModelExplicit = true
 	}
 	ap, err := open(cfg)
 	if err != nil {
@@ -190,11 +198,16 @@ func cmdServe(args []string) error {
 func cmdChat(args []string) error {
 	fs := flag.NewFlagSet("chat", flag.ExitOnError)
 	cfgPath := fs.String("c", "config.json", "config file")
+	model := fs.String("model", "", "external GGUF model path (overrides the built-in model)")
 	fs.Parse(args)
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		return err
+	}
+	if *model != "" {
+		cfg.Model = *model
+		cfg.ModelExplicit = true
 	}
 	ap, err := open(cfg)
 	if err != nil {

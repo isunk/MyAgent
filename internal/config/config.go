@@ -20,6 +20,9 @@ type Config struct {
 	EngineBinary string `json:"engine_binary"`
 	// Model is the weight path (.gguf for pyllm).
 	Model string `json:"model"`
+	// ModelExplicit records that Model came from the `--model` flag, so it
+	// overrides the built-in model. Never persisted to JSON.
+	ModelExplicit bool `json:"-"`
 	// ExtraDirs are prepended to PYTHONPATH so an isolated interpreter
 	// install can be selected without touching the system environment.
 	ExtraDirs []string `json:"extra_dirs"`

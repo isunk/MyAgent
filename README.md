@@ -55,15 +55,20 @@ mingw32-make；llama.cpp 必须与 go build 使用同一工具链）。构建 ll
 ./scripts/build_windows.ps1
 ```
 
-可选：把 GGUF 模型编进二进制（运行时无需外部 .gguf 文件）。模型须在 `data/models/`，
-会复制到 `internal/engine/models/` 并用 `-tags llama_embed` 嵌入：
-`./scripts/build_native.sh --embed-model`（Windows：`.\scripts\build_windows.ps1 -EmbedModel`）。
+把 GGUF 模型编进二进制（运行时零外部 .gguf 文件）。模型须在 `data/models/`，
+构建脚本会自动复制到 `internal/engine/models/` 并用 `-tags llama_embed` 嵌入；
+也可显式 `./scripts/build_native.sh --embed-model`（Windows：
+`.\scripts\build_windows.ps1 -EmbedModel`）。嵌入的模型是默认模型：
+`myagent serve`/`myagent chat` 零参数零外部文件即用内置模型启动；
+`--model model.gguf` 才改用外部模型。
 注意 llama.cpp v1.1.0 只支持从文件加载，嵌入的模型会在启动时落临时文件再加载。
 
 CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows 两平台各自原生产出单二进制产物。`config.json` 里把 `engine` 设为 `llama`。
 
-发布：推送 `v*` 标签（如 `v0.3.0`）会触发同工作流的 `release` 作业，把两平台产物用
-UPX 加壳后发布为 GitHub Release（附件 `myagent` / `myagent.exe`）。
+发布：推送 `v*` 标签（如 `v0.3.0`）会触发同工作流的 `release` 作业；标签构建会先
+从 Hugging Face 拉取内置 GGUF（`mradermacher/Huihui-Qwen3.5-0.8B-abliterated-GGUF`）
+并嵌入，产物把两平台二进制发布为 GitHub Release（附件 `myagent` / `myagent.exe`）。
+嵌入模型的二进制本身约 500MB，UPX 对其几乎不压缩，故标签构建跳过 UPX。
 
 **B. Python worker（默认，开发/受限环境）**
 
@@ -92,7 +97,7 @@ go build -o bin/myagent ./cmd/agent
 | `listen_addr` | HTTP API 监听地址 |
 | `engine` | 推理后端：`pyllm`（Python worker）或 `llama`（进程内 llama.cpp，需 `-tags llama`） |
 | `engine_binary` | Python 解释器 |
-| `model` | GGUF 权重文件名（相对 `data_dir/models`） |
+| `model` | GGUF 权重文件名（相对 `data_dir/models`）；llama 构建有内置模型时忽略，内置模型为默认，仅 `--model` 或 pyllm 使用 |
 | `extra_dirs` | 追加到 PYTHONPATH 的隔离目录 |
 | `context_size` / `threads` / `max_tokens` / `temperature` | 上下文、线程、输出上限、采样温度 |
 | `rag_enabled` / `rag_top_k` | RAG 开关与检索条数 |

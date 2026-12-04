@@ -7,9 +7,12 @@ package engine
 // (without a build tag) so the engine factory can reference it in every build;
 // the CGO implementation lives behind the `llama` build tag.
 type LlamaConfig struct {
-	// Model is the GGUF weight path.
-	Model       string
-	Nctx        int
+	// Model is the external GGUF weight path.
+	Model string
+	// ModelExplicit marks Model as explicitly requested via --model, so it
+	// takes priority over the embedded model.
+	ModelExplicit bool
+	Nctx          int
 	NBatch      int
 	Threads     int
 	Temperature float64

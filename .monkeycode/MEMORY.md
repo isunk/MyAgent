@@ -127,3 +127,14 @@ Entries discovered by the Agent during task execution should follow this format:
   - Ubuntu's apt `upx-ucl` is unreliable for Go 1.21+ binaries; pin the official UPX release (`upx/upx` v4.2.4 amd64 tarball) instead. Keep the pack step best-effort (try `--best`, then `-7`, then `-1`; warn and publish unpacked if all fail) so a packing hiccup never blocks the release.
   - The CI log endpoint (`actions/jobs/{id}/logs`) and job detail endpoint return 403/404 without a token; the web UI and check-runs API also need auth, so CI-only failures here are diagnosed by reproducing the step locally and by observing only the pass/fail outcome per run.
   - A binary built on `ubuntu-latest` (glibc 2.39+) will not run on this older Debian sandbox (glibc 2.36) even though it is valid; verify via `upx -t` and the CI smoke test, not by executing locally.
+
+[Project Knowledge Summary]
+- Date: 2026-12-04
+- Context: Discovered by Agent while making the built-in GGUF the default model and adding the `--model` override
+- Category: Build Methods
+- Instructions:
+  - Model-selection priority in `Llama.startLocked`: `--model` (explicit external) > embedded model (`llama_embed`) > configured `config.json` model > error. `config.json`'s `model` is ignored while an embedded model exists, so the embedded model is the default and only `--model` (or a non-embedded build) uses an external path. `ModelExplicit bool` (`json:"-"`) on `Config`/`LlamaConfig` marks the `--model` flag so it is never persisted.
+  - Build scripts auto-embed when a `data/models/*.gguf` exists: `build_native.sh` uses `ls data/models/*.gguf`, `build_windows.ps1` uses `Get-ChildItem data\models -Filter *.gguf`. `--embed-model`/`-EmbedModel` still forces embed and errors if absent.
+  - The built-in GGUF is fetched from Hugging Face only for release builds: `mradermacher/Huihui-Qwen3.5-0.8B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-0.8B-abliterated.Q4_K_M.gguf` (HTTP 302 to a CDN, content-length 527503840 exactly matches the local model). The CI step is gated `if: startsWith(github.ref, 'refs/tags/v')` so branch-push CI stays fast and non-embedded.
+  - An embedded-model binary is ~530MB of mostly-incompressible GGUF, so the release UPX step skips any binary over 100MB (`stat -c%s` check) with a warning rather than burning minutes for no gain; the small non-embedded binaries still get UPX.
+  - The local sandbox (7.8Gi total, balloon leaves ~420Mi free) cannot build the 530MB embedded binary. Verify the embed variant by compiling against a tiny dummy `internal/engine/models/dummy.gguf` (`go build -tags llama,llama_embed ./cmd/agent`) — a 13-byte fake GGUF proves the embed path compiles/links and that `startLocked` materializes the temp (it fails at `llama_model_load` because the dummy is not a real GGUF), confirming the embedded branch is taken without a full 503MB build.

@@ -88,11 +88,13 @@ Push-Location $Root
 try {
     New-Item -ItemType Directory -Force -Path bin | Out-Null
 
-    # With -EmbedModel the GGUF is staged under internal\engine\models\ and
-    # compiled into the exe (tag llama_embed); otherwise the exe loads the
-    # model from its configured path.
+    # The GGUF is staged under internal\engine\models\ and compiled into the
+    # exe (tag llama_embed) when -EmbedModel is passed OR a .gguf model exists
+    # under data\models; the built-in model is then the default. Otherwise the
+    # exe loads the model from its configured path.
     $GoTags = "llama"
-    if ($EmbedModel) {
+    $PresentModels = Get-ChildItem -Path (Join-Path $Root "data\models") -Filter *.gguf -ErrorAction SilentlyContinue
+    if ($EmbedModel -or $PresentModels) {
         Write-Host "[build] embedding GGUF model"
         New-Item -ItemType Directory -Force -Path (Join-Path $Root "internal\engine\models") | Out-Null
         $Models = Get-ChildItem -Path (Join-Path $Root "data\models") -Filter *.gguf -ErrorAction SilentlyContinue

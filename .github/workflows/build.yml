@@ -25,6 +25,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake build-essential
 
+      # Only the release build (a v* tag push) embeds the built-in GGUF model;
+      # branch-push CI builds stay fast and non-embedded (path-loaded model).
+      - name: Fetch built-in GGUF model (release builds)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          mkdir -p data/models
+          curl -fL --retry 3 --retry-delay 3 \
+            -o data/models/Huihui-Qwen3.5-0.8B-abliterated.Q4_K_M.gguf \
+            https://huggingface.co/mradermacher/Huihui-Qwen3.5-0.8B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-0.8B-abliterated.Q4_K_M.gguf
+          ls -la data/models/
+
       - name: Build single binary (linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -100,6 +112,14 @@ jobs:
           UPX=/tmp/upx-4.2.4-amd64_linux/upx
           for f in release/myagent release/myagent.exe; do
             [ -f "$f" ] || { echo "missing $f"; continue; }
+            sz=$(stat -c%s "$f")
+            # An embedded-model binary is inherently ~500MB of incompressible
+            # GGUF; UPX would burn minutes for no gain, so skip it and publish
+            # the raw binary instead.
+            if [ "$sz" -gt 104857600 ]; then
+              echo "::warning::$f is ${sz} bytes (built-in model); skipping UPX"
+              continue
+            fi
             if "$UPX" --best "$f"; then
               echo "UPX packed $f (best)"
             elif "$UPX" -7 "$f"; then
