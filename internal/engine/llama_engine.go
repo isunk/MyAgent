@@ -15,6 +15,7 @@ package engine
 #include <string.h>
 #include <stdbool.h>
 #include "llama.h"
+#include "ggml.h"
 
 typedef struct {
 	struct llama_model * model;
@@ -23,9 +24,21 @@ typedef struct {
 	struct llama_sampler * smpl;
 } myagent_llama;
 
+// Discards llama.cpp log output. llama_log_set(NULL, ...) falls back to the
+// default stderr callback, so a real no-op callback is required to silence it.
+static void myagent_llama_log_cb(enum ggml_log_level level, const char * text, void * user_data) {
+	(void) level;
+	(void) text;
+	(void) user_data;
+}
+
 static myagent_llama * myagent_llama_init(
 		const char * path, int n_ctx, int n_batch, int n_threads,
-		float temp, float top_p, int top_k, unsigned seed) {
+		float temp, float top_p, int top_k, unsigned seed, int quiet) {
+
+	if (quiet) {
+		llama_log_set(myagent_llama_log_cb, NULL);
+	}
 
 	llama_backend_init();
 
@@ -318,6 +331,10 @@ func (e *Llama) startLocked(ctx context.Context) error {
 
 	cpath := C.CString(modelPath)
 	defer C.free(unsafe.Pointer(cpath))
+	quiet := 0
+	if e.cfg.Quiet {
+		quiet = 1
+	}
 	h := C.myagent_llama_init(
 		cpath,
 		C.int(e.cfg.Nctx),
@@ -327,6 +344,7 @@ func (e *Llama) startLocked(ctx context.Context) error {
 		C.float(e.cfg.TopP),
 		C.int(e.cfg.TopK),
 		C.uint(e.cfg.Seed),
+		C.int(quiet),
 	)
 	if h == nil {
 		if e.embedTemp != "" {

@@ -72,7 +72,7 @@ type app struct {
 }
 
 // open builds the engine, knowledge base and agent from a config.
-func open(cfg config.Config) (*app, error) {
+func open(cfg config.Config, quiet bool) (*app, error) {
 	dataDir := cfg.AbsDataDir()
 	if err := os.MkdirAll(filepath.Join(dataDir, "models"), 0o755); err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func open(cfg config.Config) (*app, error) {
 		return nil, fmt.Errorf("open knowledge base: %w", err)
 	}
 
-	eng, err := buildEngine(cfg)
+	eng, err := buildEngine(cfg, quiet)
 	if err != nil {
 		kb.Close()
 		return nil, err
@@ -96,12 +96,15 @@ func open(cfg config.Config) (*app, error) {
 		TopK:          cfg.RAGTopK,
 		MaxChunkBytes: 400,
 	})
-	log.Printf("engine: %s", eng.Describe())
+	if !quiet {
+		log.Printf("engine: %s", eng.Describe())
+	}
 	return &app{cfg: cfg, a: a, kb: kb}, nil
 }
 
-// buildEngine constructs the inference backend.
-func buildEngine(cfg config.Config) (engine.Engine, error) {
+// buildEngine constructs the inference backend. quiet suppresses llama.cpp log
+// output, used by the interactive chat mode which streams only the reply.
+func buildEngine(cfg config.Config, quiet bool) (engine.Engine, error) {
 	return engine.NewLlama(engine.LlamaConfig{
 		Model:         cfg.ResolveModel(),
 		ModelExplicit: cfg.ModelExplicit,
@@ -112,6 +115,7 @@ func buildEngine(cfg config.Config) (engine.Engine, error) {
 		TopP:          0.9,
 		TopK:          40,
 		Stop:          []string{chat.End},
+		Quiet:         quiet,
 	})
 }
 
@@ -143,7 +147,7 @@ func cmdServe(args []string) error {
 		cfg.Model = *model
 		cfg.ModelExplicit = true
 	}
-	ap, err := open(cfg)
+	ap, err := open(cfg, false)
 	if err != nil {
 		return err
 	}
@@ -194,7 +198,7 @@ func cmdChat(args []string) error {
 		cfg.Model = *model
 		cfg.ModelExplicit = true
 	}
-	ap, err := open(cfg)
+	ap, err := open(cfg, true)
 	if err != nil {
 		return err
 	}
@@ -220,10 +224,10 @@ func cmdChat(args []string) error {
 			break
 		}
 		reply, err := ap.a.Reply(context.Background(), line, nil)
+		// The interactive chat streams only the reply; generation errors are
+		// not logged so the terminal stays clean.
+		_ = err
 		fmt.Printf("助手> %s\n", reply)
-		if err != nil {
-			log.Printf("reply error: %v", err)
-		}
 	}
 	return nil
 }

@@ -20,4 +20,7 @@ type LlamaConfig struct {
 	Stop []string
 	// Seed for the sampling RNG.
 	Seed uint32
+	// Quiet silences llama.cpp log output (used by the interactive chat mode,
+	// which should only stream the reply and not print backend logs).
+	Quiet bool
 }
