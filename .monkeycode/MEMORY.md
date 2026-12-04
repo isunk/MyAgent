@@ -115,3 +115,15 @@ Entries discovered by the Agent during task execution should follow this format:
   - llama.cpp v1.1.0 exposes only file-based loaders (`llama_model_load_from_file`), no `llama_model_load_from_memory`. An embedded model is written to an `os.CreateTemp` file at Start and loaded from that path; the temp file is removed in Close. This costs one temp-file copy (~model size) of disk at startup.
   - Build flags: `./scripts/build_native.sh --embed-model` and `.\scripts\build_windows.ps1 -EmbedModel` copy the model into `internal/engine/models/` and switch the go tags to `llama,llama_embed`. `Describe` shows "embedded model" when `hasEmbeddedModel()`.
   - Embedding the 503MB model makes the binary ~530MB; UPX will barely compress the already-compressed GGUF and take a long time, so an embedded release build is slow to pack.
+
+[Project Knowledge Summary]
+- Date: 2026-12-04
+- Context: Discovered by Agent while publishing the v0.3.0 GitHub Release (UPX packing)
+- Category: Troubleshooting & Debugging
+- Instructions:
+  - `actions/download-artifact@v4` does NOT preserve the executable bit: a downloaded `bin/myagent` arrives non-executable, so `./release/myagent version` fails with `Permission denied` (exit 126). Fix: `chmod +x` the unpacked binaries before packing/smoke-testing.
+  - With `merge-multiple: true` the files land under `release/` but their internal path (`bin/myagent`) is preserved; a `find ... -exec mv` flatten is robust to every download layout (flattened, `bin/`-prefixed, artifact-named subdirs), so use `find release -type f \( -name myagent -o -name myagent.exe \) -exec sh -c 'mv -f "$1" release/$(basename "$1")' _ {} \;`.
+  - The release job needs `permissions: {contents: write, actions: read}`: setting `permissions` replaces the default and dropping `actions: read` breaks `download-artifact` ("Download built binaries" fails).
+  - Ubuntu's apt `upx-ucl` is unreliable for Go 1.21+ binaries; pin the official UPX release (`upx/upx` v4.2.4 amd64 tarball) instead. Keep the pack step best-effort (try `--best`, then `-7`, then `-1`; warn and publish unpacked if all fail) so a packing hiccup never blocks the release.
+  - The CI log endpoint (`actions/jobs/{id}/logs`) and job detail endpoint return 403/404 without a token; the web UI and check-runs API also need auth, so CI-only failures here are diagnosed by reproducing the step locally and by observing only the pass/fail outcome per run.
+  - A binary built on `ubuntu-latest` (glibc 2.39+) will not run on this older Debian sandbox (glibc 2.36) even though it is valid; verify via `upx -t` and the CI smoke test, not by executing locally.
