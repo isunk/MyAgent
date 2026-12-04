@@ -92,7 +92,7 @@ try {
     # exe (tag llama_embed) when -EmbedModel is passed OR a .gguf model exists
     # under data\models; the built-in model is then the default. Otherwise the
     # exe loads the model from its configured path.
-    $GoTags = "llama"
+    $GoTags = ""
     $PresentModels = Get-ChildItem -Path (Join-Path $Root "data\models") -Filter *.gguf -ErrorAction SilentlyContinue
     if ($EmbedModel -or $PresentModels) {
         Write-Host "[build] embedding GGUF model"
@@ -104,17 +104,27 @@ try {
         foreach ($m in $Models) {
             Copy-Item $m.FullName (Join-Path $Root "internal\engine\models") -Force
         }
-        $GoTags = "llama,llama_embed"
+        $GoTags = "llama_embed"
     }
 
     # Prefer a fully static link so the exe needs no mingw DLLs; fall back to a
     # dynamic link when the static runtime is unavailable.
-    Write-Host "[build] go build -tags $GoTags (static)"
-    go build -tags $GoTags -ldflags "-extldflags=-static" -o bin\myagent.exe ./cmd/agent
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "[build] static link unavailable, retrying dynamic"
-        go build -tags $GoTags -o bin\myagent.exe ./cmd/agent
-        if ($LASTEXITCODE -ne 0) { throw "[build] go build failed" }
+    if ($GoTags) {
+        Write-Host "[build] go build -tags $GoTags (static)"
+        go build -tags $GoTags -ldflags "-extldflags=-static" -o bin\myagent.exe ./cmd/agent
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[build] static link unavailable, retrying dynamic"
+            go build -tags $GoTags -o bin\myagent.exe ./cmd/agent
+            if ($LASTEXITCODE -ne 0) { throw "[build] go build failed" }
+        }
+    } else {
+        Write-Host "[build] go build (static)"
+        go build -ldflags "-extldflags=-static" -o bin\myagent.exe ./cmd/agent
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[build] static link unavailable, retrying dynamic"
+            go build -o bin\myagent.exe ./cmd/agent
+            if ($LASTEXITCODE -ne 0) { throw "[build] go build failed" }
+        }
     }
 } finally {
     Pop-Location

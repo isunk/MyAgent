@@ -1,9 +1,9 @@
-//go:build llama && !llama_embed
+//go:build !llama_embed
 
 package engine
 
 // embeddedModelBytes reports that no GGUF was compiled into the binary. The
-// default `-tags llama` build loads the model from the configured path.
+// from the configured path or from `--model`.
 func embeddedModelBytes() ([]byte, string, error) {
 	return nil, "", nil
 }

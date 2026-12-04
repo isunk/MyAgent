@@ -44,13 +44,10 @@ Entries discovered by the Agent during task execution should follow this format:
 
 [Project Knowledge Summary]
 - Date: 2026-12-02
-- Context: Discovered by Agent while building the two inference-backend routes
+- Context: Discovered by Agent while measuring the (now removed) Python worker route
 - Category: Environment Configuration
 - Instructions:
-  - llama-cpp-python 0.3.38 is installed as an isolated target install under /tmp/pytry; use it with `PYTHONPATH=/tmp/pytry python3 ...`. Its wheels are not publishable here, so a source build is required and takes a long time.
-  - fastapi / uvicorn / pydantic-settings are NOT installed, so `python3 -m llama_cpp.server` cannot run. Drive inference through `llama_cpp.Llama.create_completion` in a resident worker process instead; do not attempt the HTTP server route.
-  - Holding one worker alive matters: loading qwen3.5-0.8b-q4_k_m.gguf costs 32-56s, so a fresh interpreter per turn multiplies that cost by the number of turns.
-  - Verified end-to-end figures for the pyllm route in this environment: model load 55.9s, a 60-token turn 58.8s, peak memory 666MB. Generation is bandwidth-bound, not CPU-bound.
+  - The pyllm (llama-cpp-python worker) route was removed on 2026-12-04; only the in-process llama.cpp backend remains. Its measured baseline here was 32-56s to load qwen3.5-0.8b-q4_k_m.gguf and 58.8s for a 60-token turn at 666MB peak: generation is bandwidth-bound, and a fresh interpreter per turn multiplied the load cost by the turn count, which is why the resident-worker design was replaced by in-process inference.
 
 [Project Knowledge Summary]
 - Date: 2026-12-02
@@ -65,8 +62,8 @@ Entries discovered by the Agent during task execution should follow this format:
 - Context: Discovered by Agent while adding the in-process llama.cpp backend and the single-binary build path
 - Category: Build Methods
 - Instructions:
-  - Single-binary route: `./scripts/build_native.sh` (Linux/macOS) or `scripts/build_windows.ps1` (Windows). Both fetch llama.cpp v1.1.0, build the static `llama` target with shared libs and tests/examples/server/tools off, then `go build -tags llama -o bin/myagent ./cmd/agent`.
-  - Engine selection is a Go build tag, not a runtime flag: default builds use pyllm, `-tags llama` enables the CGO llama.cpp engine. `config.json` `engine` field selects between the two at runtime only when the tag was built in.
+  - Single-binary route: `./scripts/build_native.sh` (Linux/macOS) or `scripts/build_windows.ps1` (Windows). Both fetch llama.cpp v1.1.0, build the static `llama` target with shared libs and tests/examples/server/tools off, then `go build -o bin/myagent ./cmd/agent`.
+  - Since 2026-12-04 there is a single engine: llama.cpp is always compiled in, with no build tag and no engine-selection layer. Only the `llama_embed` tag exists, and it switches on whether the GGUF is compiled into the binary.
   - llama.cpp v1.1.0 has removed the deprecated batch API: link against `llama_batch_ext_init/add_token/set_pos` plus `llama_process`, not `llama_batch_*`/`llama_decode`. Building against the removed names fails at link time.
   - `.github/workflows/build.yml` builds the three OS matrix natively (no cross-compilation) and smoke-tests each artifact with `<binary> version`.
   - Windows can be cross-compiled from this sandbox: `gcc-mingw-w64-x86-64`/`g++-mingw-w64-x86-64` (Debian 12.2.0) are installed. Use the `-posix` variants (`x86_64-w64-mingw32-g++-posix`) because ggml's thread pool needs `std::thread`, which the `win32` threading model lacks.
@@ -110,10 +107,10 @@ Entries discovered by the Agent during task execution should follow this format:
 - Context: Discovered by Agent while adding `-tags llama_embed` to compile the GGUF into the single binary
 - Category: Build Methods
 - Instructions:
-  - `go:embed` cannot reference `../..`: the model must sit under the package dir, so the build scripts stage `data/models/*.gguf` into `internal/engine/models/` (gitignored) before compiling with `-tags llama,llama_embed`.
-  - A 503MB GGUF cannot be committed to GitHub (>100MB limit), and CI checks out fresh with no model, so embedding must be a build-time opt-in: `-tags llama_embed`. The default `-tags llama` build (CI) ignores the embed and stays green; embed_yes.go (tag on) / embed_no.go (tag off) share the `embeddedModelBytes()` / `hasEmbeddedModel()` API.
+  - `go:embed` cannot reference `../..`: the model must sit under the package dir, so the build scripts stage `data/models/*.gguf` into `internal/engine/models/` (gitignored) before compiling with `-tags llama_embed`.
+  - A 503MB GGUF cannot be committed to GitHub (>100MB limit), and CI checks out fresh with no model, so embedding must be a build-time opt-in: `-tags llama_embed`. The default untagged build (CI) ignores the embed and stays green; embed_yes.go (tag on) / embed_no.go (tag off) share the `embeddedModelBytes()` / `hasEmbeddedModel()` API.
   - llama.cpp v1.1.0 exposes only file-based loaders (`llama_model_load_from_file`), no `llama_model_load_from_memory`. An embedded model is written to an `os.CreateTemp` file at Start and loaded from that path; the temp file is removed in Close. This costs one temp-file copy (~model size) of disk at startup.
-  - Build flags: `./scripts/build_native.sh --embed-model` and `.\scripts\build_windows.ps1 -EmbedModel` copy the model into `internal/engine/models/` and switch the go tags to `llama,llama_embed`. `Describe` shows "embedded model" when `hasEmbeddedModel()`.
+  - Build flags: `./scripts/build_native.sh --embed-model` and `.\scripts\build_windows.ps1 -EmbedModel` copy the model into `internal/engine/models/` and switch the go tag to `llama_embed`. `Describe` reports the model source as `embedded` when `hasEmbeddedModel()`, so the startup log shows a neutral model label instead of an external path.
   - Embedding the 503MB model makes the binary ~530MB; UPX will barely compress the already-compressed GGUF and take a long time, so an embedded release build is slow to pack.
 
 [Project Knowledge Summary]
@@ -137,4 +134,27 @@ Entries discovered by the Agent during task execution should follow this format:
   - Build scripts auto-embed when a `data/models/*.gguf` exists: `build_native.sh` uses `ls data/models/*.gguf`, `build_windows.ps1` uses `Get-ChildItem data\models -Filter *.gguf`. `--embed-model`/`-EmbedModel` still forces embed and errors if absent.
   - The built-in GGUF is fetched from Hugging Face only for release builds: `mradermacher/Huihui-Qwen3.5-0.8B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-0.8B-abliterated.Q4_K_M.gguf` (HTTP 302 to a CDN, content-length 527503840 exactly matches the local model). The CI step is gated `if: startsWith(github.ref, 'refs/tags/v')` so branch-push CI stays fast and non-embedded.
   - An embedded-model binary is ~530MB of mostly-incompressible GGUF, so the release UPX step skips any binary over 100MB (`stat -c%s` check) with a warning rather than burning minutes for no gain; the small non-embedded binaries still get UPX.
-  - The local sandbox (7.8Gi total, balloon leaves ~420Mi free) cannot build the 530MB embedded binary. Verify the embed variant by compiling against a tiny dummy `internal/engine/models/dummy.gguf` (`go build -tags llama,llama_embed ./cmd/agent`) — a 13-byte fake GGUF proves the embed path compiles/links and that `startLocked` materializes the temp (it fails at `llama_model_load` because the dummy is not a real GGUF), confirming the embedded branch is taken without a full 503MB build.
+  - The local sandbox (7.8Gi total, balloon leaves ~420Mi free) cannot build the 530MB embedded binary. Verify the embed variant by compiling against a tiny dummy `internal/engine/models/dummy.gguf` (`go build -tags llama_embed ./cmd/agent`) — a 13-byte fake GGUF proves the embed path compiles/links and that `startLocked` materializes the temp (it fails at `llama_model_load` because the dummy is not a real GGUF), confirming the embedded branch is taken without a full 503MB build.
+
+[Project Knowledge Summary]
+- Date: 2026-12-04
+- Context: Discovered by Agent while removing the Python worker backend and fixing `engine: llama generate failed`
+- Category: Troubleshooting & Debugging
+- Instructions:
+  - The error that blocked every prompt was in the size-query tokenize call. llama.cpp v1.1.0's `llama_tokenize(vocab, text, len, NULL, 0, ...)` returns `-res.size()` (a NEGATIVE count) when the token buffer is too small, so the query must be negated: `n_tok = -llama_tokenize(...)` (the idiom used in `examples/simple` and `examples/simple-chat`). Treating the negative as a failure (`n_tok <= 0`) made every non-empty prompt error out before any graph ran.
+  - Two robustness fixes around it were also needed. `llama_batch_ext_init(ctx)` caps the batch at `llama_n_batch(ctx)` (32), so prompts longer than 32 tokens must be prefilled in chunks with positions continuing as `done + i`, else `llama_batch_ext_add_token` returns -1.
+  - `llama_token_output` defaults to `false`, so a batch built with plain `llama_batch_ext_add_token` never requests logits. Call `llama_batch_ext_set_output_logits(batch, true)` on the LAST prompt token before `llama_process`, otherwise the sampler reads unset logits.
+  - The `llama_process` return contract is `0` success, `1` KV slots exhausted (smaller batch / larger ctx), `2` aborted, `-1` invalid batch, `<-1` fatal; treating any non-zero as an error is safe for `LLAMA_PROCESS_TYPE_ENCODE` (single-use run), though it turns a KV shortage into a hard failure.
+  - Verifying real generation locally is blocked by the sandbox memory balloon: after a few model loads the balloon leaves under 300MiB free with no swap, so a 503MB GGUF cannot be loaded again. Confirm generation on the CI tag-gated `Generate with built-in model` smoke step instead.
+  - The Go-side Qwen3 template markers were built as `"<" + "|" + "im_start" + ">"`, producing `<|im_start>` instead of `4:04am...` (missing closing pipe). `internal/chat/chat.go` now uses `"<|" + "im_start" + "|>"`; the marker is also the engine's stop string, so a wrong marker silently changes stop behavior too.
+  - llama.cpp v1.1.0's own `Llama` class does chunked prefill by `n_batch` and turns the last prompt token into a DECODE eval while the generation loop uses ENCODE; the hand-written CGO engine follows the same shape.
+
+[Project Knowledge Summary]
+- Date: 2026-12-04
+- Context: Discovered by Agent while deleting the engine-selection layer
+- Category: Build Methods
+- Instructions:
+  - The engine is now single: `internal/engine/pyllm.go`, `pyllm_worker.py`, `scripts/setup_pyllm.sh`, the `engineselect*.go` pair and the `internal/config/default_engine*.go` pair are deleted, and the `llama` build tag no longer exists. `buildEngine` in `cmd/agent/main.go` constructs `engine.NewLlama` directly, and `Config` no longer carries `engine` / `engine_binary` / `extra_dirs`, so those keys in `config.json` are simply ignored.
+  - User-visible surfaces that named the backend had to be rewritten to stay neutral: `Llama.Describe()` reports `model=<path> [embedded]`, `engine.NewLlama` errors say `engine: no model configured (set --model to an external GGUF path)`, `usage()` drops build-tag talk, and `/health` + `/v1/models` no longer echo an engine name.
+  - `go build ./...` on a fresh clone now REQUIRES the llama.cpp archives under `build/llama/`, because the CGO engine is unconditional. Run `./scripts/build_native.sh` first; there is no tag-free fallback build.
+  - `.github/workflows/build.yml` gained a `Generate with built-in model` smoke step gated on `github.ref_type == 'tag'` (linux + windows) that pipes a prompt into `myagent chat` and fails unless the transcript contains `助手> `, so a prompt-pipeline regression cannot reach a release unnoticed.

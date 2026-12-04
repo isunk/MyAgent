@@ -14,8 +14,8 @@ import (
 // Begin and End delimit a chat turn in the Qwen3 template. They are assembled
 // from parts so the literal never appears as one contiguous token in source.
 const (
-	Begin = "<" + "|" + "im_start" + ">"
-	End   = "<" + "|" + "im_end" + ">"
+	Begin = "<|" + "im_start" + "|>"
+	End   = "<|" + "im_end" + "|>"
 )
 
 // Role of a message.

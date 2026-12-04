@@ -61,9 +61,8 @@ func usage() {
   myagent rag list                                  统计知识库
   myagent version
 
-完全离线，纯 CPU。llama 构建（-tags llama）默认使用内置于二进制的模型，
-零参数零外部文件即可启动；--model 指定外部 GGUF 时改用外部模型。
-pyllm 构建（默认）需由配置文件指定模型路径。`)
+完全离线，纯 CPU。模型已内置于二进制，零参数零外部文件即可启动；
+--model 指定外部 GGUF 时改用外部模型。`)
 }
 
 type app struct {
@@ -101,32 +100,19 @@ func open(cfg config.Config) (*app, error) {
 	return &app{cfg: cfg, a: a, kb: kb}, nil
 }
 
-// buildEngine constructs the configured inference backend.
+// buildEngine constructs the inference backend.
 func buildEngine(cfg config.Config) (engine.Engine, error) {
-	return engine.NewBackend(cfg.Engine,
-		engine.LlamaConfig{
-			Model:         cfg.ResolveModel(),
-			ModelExplicit: cfg.ModelExplicit,
-			Nctx:          cfg.ContextSize,
-			NBatch:      32,
-			Threads:     cfg.Threads,
-			Temperature: float64(cfg.Temperature),
-			TopP:        0.9,
-			TopK:        40,
-			Stop:        []string{chat.End},
-		},
-		engine.PyLLMConfig{
-			Python:      cfg.EngineBinary,
-			Model:       cfg.ResolveModel(),
-			Nctx:        cfg.ContextSize,
-			NBatch:      32,
-			Threads:     cfg.Threads,
-			Temperature: float64(cfg.Temperature),
-			TopP:        0.9,
-			TopK:        40,
-			Stop:        []string{chat.End},
-			ExtraDirs:   cfg.ExtraDirs,
-		})
+	return engine.NewLlama(engine.LlamaConfig{
+		Model:         cfg.ResolveModel(),
+		ModelExplicit: cfg.ModelExplicit,
+		Nctx:          cfg.ContextSize,
+		NBatch:        32,
+		Threads:       cfg.Threads,
+		Temperature:   float64(cfg.Temperature),
+		TopP:          0.9,
+		TopK:          40,
+		Stop:          []string{chat.End},
+	})
 }
 
 // startEngine warms up backends that need it, so a broken backend fails at
@@ -166,7 +152,6 @@ func cmdServe(args []string) error {
 
 	engineRef := ap.a.Session.Engine
 	api := server.New(server.Config{
-		Engine:       cfg.Engine,
 		Model:        cfg.ResolveModel(),
 		Context:      cfg.ContextSize,
 		MaxTokens:    cfg.MaxTokens,
@@ -216,7 +201,11 @@ func cmdChat(args []string) error {
 	defer ap.a.Session.Engine.Close()
 	defer ap.kb.Close()
 
-	fmt.Printf("MyAgent 交互模式 · %s · 输入 'exit' 退出\n", filepath.Base(cfg.ResolveModel()))
+	modelLabel := filepath.Base(cfg.ResolveModel())
+	if modelLabel == "" || modelLabel == "." {
+		modelLabel = "内置模型"
+	}
+	fmt.Printf("MyAgent 交互模式 · %s · 输入 'exit' 退出\n", modelLabel)
 	sc := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Print("\n你> ")

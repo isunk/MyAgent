@@ -66,6 +66,30 @@ jobs:
         shell: pwsh
         run: .\bin\myagent.exe version
 
+      # Generates a reply with the model compiled into the binary, so a broken
+      # prompt pipeline or model load cannot reach a release unnoticed. Only tag
+      # pushes embed the model, so the step runs only there.
+      - name: Generate with built-in model (linux)
+        if: runner.os == 'Linux' && github.ref_type == 'tag'
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -eu
+          echo "用一句话介绍你自己" | timeout 600 ./bin/myagent chat > chat-smoke.txt 2>&1
+          cat chat-smoke.txt
+          grep -q "助手> " chat-smoke.txt
+
+      - name: Generate with built-in model (windows)
+        if: runner.os == 'Windows' && github.ref_type == 'tag'
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          '用一句话介绍你自己' | & .\bin\myagent.exe chat *> chat-smoke.txt
+          Get-Content chat-smoke.txt
+          if (-not (Select-String -Path chat-smoke.txt -Pattern '助手> ')) {
+            throw 'chat produced no assistant reply'
+          }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

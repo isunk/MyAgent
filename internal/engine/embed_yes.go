@@ -1,4 +1,4 @@
-//go:build llama && llama_embed
+//go:build llama_embed
 
 package engine
 

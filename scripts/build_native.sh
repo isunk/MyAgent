@@ -65,7 +65,7 @@ done
 # `--embed-model` is passed OR a .gguf model is present under data/models; the
 # built-in model is then the default. Otherwise the binary loads the model from
 # its configured path.
-GO_TAGS="llama"
+GO_TAGS=""
 if [ "$EMBED_MODEL" = "1" ] || ls "${ROOT}"/data/models/*.gguf >/dev/null 2>&1; then
     echo "[build] embedding GGUF model"
     mkdir -p "${ROOT}/internal/engine/models"
@@ -73,10 +73,14 @@ if [ "$EMBED_MODEL" = "1" ] || ls "${ROOT}"/data/models/*.gguf >/dev/null 2>&1; 
         echo "[build] ERROR: no .gguf model under data/models to embed" >&2
         exit 1
     fi
-    GO_TAGS="llama,llama_embed"
+    GO_TAGS="llama_embed"
 fi
 
-echo "[build] go build -tags ${GO_TAGS}"
+if [ -n "${GO_TAGS}" ]; then
+    echo "[build] go build -tags ${GO_TAGS}"
+else
+    echo "[build] go build"
+fi
 cd "${ROOT}"
 CGO_CFLAGS="-I${LLAMA_DIR}/include -I${LLAMA_DIR}/ggml/include" \
 go build -tags "${GO_TAGS}" -o bin/myagent ./cmd/agent

@@ -17,7 +17,7 @@ type Engine interface {
 }
 
 // Starter is implemented by engines that must warm up before serving turns.
-// Engines that fork a process per turn (for example asm-llm) need nothing.
+// Engines that run synchronously need nothing here.
 type Starter interface {
 	Start(ctx context.Context) error
 }

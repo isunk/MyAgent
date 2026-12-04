@@ -28,7 +28,6 @@ type API struct {
 
 // Config carries what the API needs to describe itself.
 type Config struct {
-	Engine    string
 	Model     string
 	Context   int
 	MaxTokens int
@@ -139,7 +138,7 @@ func (api *API) models(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   []map[string]any{{"id": name, "object": "model", "owned_by": api.cfg.Engine}},
+		"data":   []map[string]any{{"id": name, "object": "model", "owned_by": "myagent"}},
 	})
 }
 
@@ -199,7 +198,6 @@ func (api *API) ragSearch(w http.ResponseWriter, r *http.Request) {
 func (api *API) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":    "ok",
-		"engine":    api.cfg.Engine,
 		"model":     api.model,
 		"kb_chunks": api.KB.Count(),
 		"backend":   api.engineStatus(),

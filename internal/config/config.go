@@ -14,18 +14,11 @@ type Config struct {
 	DataDir string `json:"data_dir"`
 	// ListenAddr is the HTTP API bind address.
 	ListenAddr string `json:"listen_addr"`
-	// Engine selects the inference backend: asmllm or pyllm.
-	Engine string `json:"engine"`
-	// EngineBinary is the inference command (asm-llm path or python path).
-	EngineBinary string `json:"engine_binary"`
-	// Model is the weight path (.gguf for pyllm).
+	// Model is the external GGUF weight path.
 	Model string `json:"model"`
 	// ModelExplicit records that Model came from the `--model` flag, so it
 	// overrides the built-in model. Never persisted to JSON.
 	ModelExplicit bool `json:"-"`
-	// ExtraDirs are prepended to PYTHONPATH so an isolated interpreter
-	// install can be selected without touching the system environment.
-	ExtraDirs []string `json:"extra_dirs"`
 	// ContextSize is the prompt/context budget in tokens.
 	ContextSize int `json:"context_size"`
 	// Threads is the inference worker thread count (0 = engine default).
@@ -43,17 +36,15 @@ type Config struct {
 // Default returns the default configuration.
 func Default() Config {
 	return Config{
-		DataDir:      "data",
-		ListenAddr:   "127.0.0.1:11434",
-		Engine:       DefaultEngine,
-		EngineBinary: "python3",
-		Model:        "",
-		ContextSize:  1024,
-		Threads:      2,
-		MaxTokens:    256,
-		Temperature:  0,
-		RAGEnabled:   true,
-		RAGTopK:      3,
+		DataDir:     "data",
+		ListenAddr:  "127.0.0.1:11434",
+		Model:       "",
+		ContextSize: 1024,
+		Threads:     2,
+		MaxTokens:   256,
+		Temperature: 0,
+		RAGEnabled:  true,
+		RAGTopK:     3,
 	}
 }
 

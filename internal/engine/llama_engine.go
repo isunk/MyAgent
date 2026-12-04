@@ -1,11 +1,8 @@
-//go:build llama
-
-// Package engine: llama.cpp in-process inference backend.
+// Package engine: in-process inference backend.
 //
-// This file is only compiled with `-tags llama`. It links a statically-built
-// llama.cpp (see scripts/build_native.sh) and runs generation in-process, so
-// the result is a single self-contained binary with no Python runtime. The
-// default build (without the tag) keeps using the Python worker backend.
+// The backend links a statically-built llama.cpp (see scripts/build_native.sh)
+// and runs generation in-process, so the result is a single self-contained
+// binary with no Python runtime.
 package engine
 
 /*
@@ -74,11 +71,14 @@ static myagent_llama * myagent_llama_init(
 
 // Fills out with generated text (not NUL-terminated, returns length). Negative
 // on error. Stops at max_tokens, an EOG token, or the first stop sequence.
+// The prompt is prefilled in chunks of n_batch because a llama_batch_ext holds
+// at most llama_n_batch(ctx) entries.
 static int myagent_llama_generate(
-		myagent_llama * h, const char * prompt, int prompt_len, int max_tokens,
-		const char ** stops, int n_stops, char * out, int out_cap) {
+	myagent_llama * h, const char * prompt, int prompt_len, int max_tokens,
+	int n_batch, const char ** stops, int n_stops, char * out, int out_cap) {
 
 	int n_tok = llama_tokenize(h->vocab, prompt, prompt_len, NULL, 0, true, true);
+	if (n_tok < 0) n_tok = -n_tok; // v1.1.0 returns -(needed size) when the buffer is too small
 	if (n_tok <= 0) return -1;
 
 	llama_token * toks = (llama_token *) malloc(sizeof(llama_token) * (size_t) n_tok);
@@ -87,20 +87,33 @@ static int myagent_llama_generate(
 		free(toks);
 		return -1;
 	}
+	if (n_batch <= 0) n_batch = 32;
 
-	struct llama_batch_ext * batch = llama_batch_ext_init(h->ctx);
-	for (int i = 0; i < n_tok; i++) {
-		int32_t idx = llama_batch_ext_add_token(batch, 0, toks[i]);
-		if (idx < 0) { llama_batch_ext_free(batch); free(toks); return -1; }
-		llama_pos pos = (llama_pos) i;
-		if (!llama_batch_ext_set_pos(batch, idx, &pos)) {
-			llama_batch_ext_free(batch); free(toks); return -1;
+	// Prefill the prompt in chunks. Only the very last prompt token asks for
+	// logits: output is off by default, and the sampler reads the last logits.
+	int done = 0;
+	while (done < n_tok) {
+		int n_chunk = n_tok - done;
+		if (n_chunk > n_batch) n_chunk = n_batch;
+
+		struct llama_batch_ext * batch = llama_batch_ext_init(h->ctx);
+		for (int i = 0; i < n_chunk; i++) {
+			int32_t idx = llama_batch_ext_add_token(batch, 0, toks[done + i]);
+			if (idx < 0) { llama_batch_ext_free(batch); free(toks); return -1; }
+			llama_pos pos = (llama_pos) (done + i);
+			if (!llama_batch_ext_set_pos(batch, idx, &pos)) {
+				llama_batch_ext_free(batch); free(toks); return -1;
+			}
+			if (done + i == n_tok - 1) {
+				llama_batch_ext_set_output_logits(batch, idx, true);
+			}
 		}
+		int rc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_ENCODE, batch);
+		llama_batch_ext_free(batch);
+		if (rc != 0) { free(toks); return -1; }
+		done += n_chunk;
 	}
-	int rc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
-	llama_batch_ext_free(batch);
 	free(toks);
-	if (rc != 0) return -1;
 
 	int out_len = 0;
 	for (int i = 0; i < max_tokens; i++) {
@@ -164,7 +177,7 @@ type Llama struct {
 // GGUF is then used at Start; otherwise a path must be supplied.
 func NewLlama(cfg LlamaConfig) (*Llama, error) {
 	if cfg.Model == "" && !hasEmbeddedModel() {
-		return nil, errors.New("engine: GGUF model path is empty (set --model or build with llama_embed)")
+		return nil, errors.New("engine: no model configured (set --model to an external GGUF path)")
 	}
 	if cfg.Nctx <= 0 {
 		cfg.Nctx = 1024
@@ -227,13 +240,14 @@ func (e *Llama) Generate(ctx context.Context, prompt string, maxTokens int) (str
 		cPrompt,
 		C.int(len(prompt)),
 		C.int(maxTokens),
+		C.int(e.cfg.NBatch),
 		cStops,
 		C.int(len(cStopPtrs)),
 		(*C.char)(cOut),
 		C.int(outCap),
 	)
 	if n < 0 {
-		return "", errors.New("engine: llama generate failed")
+		return "", errors.New("engine: generation failed")
 	}
 	return C.GoStringN((*C.char)(cOut), C.int(n)), nil
 }
@@ -248,7 +262,7 @@ func (e *Llama) startLocked(ctx context.Context) error {
 
 	// Model selection priority:
 	//  1. An explicitly requested external GGUF (`--model`) always wins.
-	//  2. Otherwise the built-in model (`-tags llama_embed`) is the default.
+	//  2. Otherwise the built-in model compiled into the binary is the default.
 	//  3. Otherwise fall back to the configured model path (config.json).
 	//  4. Nothing available: error.
 	var modelPath string
@@ -262,7 +276,7 @@ func (e *Llama) startLocked(ctx context.Context) error {
 	case e.cfg.Model != "":
 		modelPath = e.cfg.Model
 	default:
-		return errors.New("engine: no GGUF model available (set --model or build with llama_embed)")
+		return errors.New("engine: no model available (set --model to an external GGUF path)")
 	}
 
 	if useEmbedded {
@@ -317,12 +331,13 @@ func (e *Llama) Describe() string {
 	defer e.mu.Unlock()
 	label := e.cfg.Model
 	if hasEmbeddedModel() && !e.cfg.ModelExplicit {
-		label = "embedded model"
+		label = "embedded"
 	}
+	state := "loaded"
 	if !e.start {
-		return fmt.Sprintf("llama (%s, not loaded)", label)
+		state = "not loaded"
 	}
-	return fmt.Sprintf("llama (%s, ctx=%d, threads=%d, loaded)", label, e.cfg.Nctx, e.cfg.Threads)
+	return fmt.Sprintf("model=%s, ctx=%d, threads=%d, %s", label, e.cfg.Nctx, e.cfg.Threads, state)
 }
 
 // Close releases the model and context.
