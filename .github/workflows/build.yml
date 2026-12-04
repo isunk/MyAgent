@@ -84,13 +84,15 @@ jobs:
 
       - name: Install UPX
         run: |
-          sudo apt-get update
-          sudo apt-get install -y upx-ucl
+          curl -fsSL -o /tmp/upx.tar.xz \
+            https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz
+          tar -xJf /tmp/upx.tar.xz -C /tmp
+          /tmp/upx-4.2.4-amd64_linux/upx --version
 
       - name: Pack binaries with UPX
         run: |
-          find release -type f \( -name myagent -o -name myagent.exe \) -exec mv -f {} release/ \;
-          upx --best release/myagent release/myagent.exe
+          find release -type f \( -name myagent -o -name myagent.exe \) -exec mv -f {} release/ \; 2>/dev/null || true
+          /tmp/upx-4.2.4-amd64_linux/upx --best release/myagent release/myagent.exe
 
       - name: Smoke test packed binary
         run: ./release/myagent version
