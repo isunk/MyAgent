@@ -104,3 +104,14 @@ Entries discovered by the Agent during task execution should follow this format:
   - The Windows single-binary link failure is an archive *naming* problem: CMake prefixes `lib` on Unix but leaves Windows archives unprefixed, so ggml builds `ggml-cpu.a`, `ggml-base.a`, `ggml.a`, while llama keeps its own `libllama.a`. The CGO LDFLAGS reference `libggml-*.a`, which do not exist on Windows. `build_windows.ps1` therefore maps alternate spellings (`libX.a` then `X.a`) onto the pinned `libX.a` filenames.
   - Debian's mingw-w64 headers (12.2.0) do not define llama.cpp v1.1.0's `THREAD_POWER_THROTTLING_STATE`/`_CURRENT_VERSION`/`_EXECUTION_SPEED` in `ggml-cpu.c`; they are `PROCESS_POWER_THROTTLING_*` in the Windows SDK. The GitHub runner's winlibs mingw ships the aliases. Only for *local* Debian-mingw cross-compiles, shim them via `-DTHREAD_POWER_THROTTLING_STATE=PROCESS_POWER_THROTTLING_STATE` (and the two constants); do not add this to the repo, since CI's headers already have them.
   - A Windows `.exe` has been cross-built and verified locally: configure llama.cpp with `-DCMAKE_SYSTEM_NAME=Windows` + the mingw `-posix` compilers, then `GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc-posix go build -tags llama`. This reproduces the real CI link step and is the fastest way to iterate on Windows failures when the CI log is unreadable (the log endpoint returns 403 without a token).
+
+[Project Knowledge Summary]
+- Date: 2026-12-04
+- Context: Discovered by Agent while adding `-tags llama_embed` to compile the GGUF into the single binary
+- Category: Build Methods
+- Instructions:
+  - `go:embed` cannot reference `../..`: the model must sit under the package dir, so the build scripts stage `data/models/*.gguf` into `internal/engine/models/` (gitignored) before compiling with `-tags llama,llama_embed`.
+  - A 503MB GGUF cannot be committed to GitHub (>100MB limit), and CI checks out fresh with no model, so embedding must be a build-time opt-in: `-tags llama_embed`. The default `-tags llama` build (CI) ignores the embed and stays green; embed_yes.go (tag on) / embed_no.go (tag off) share the `embeddedModelBytes()` / `hasEmbeddedModel()` API.
+  - llama.cpp v1.1.0 exposes only file-based loaders (`llama_model_load_from_file`), no `llama_model_load_from_memory`. An embedded model is written to an `os.CreateTemp` file at Start and loaded from that path; the temp file is removed in Close. This costs one temp-file copy (~model size) of disk at startup.
+  - Build flags: `./scripts/build_native.sh --embed-model` and `.\scripts\build_windows.ps1 -EmbedModel` copy the model into `internal/engine/models/` and switch the go tags to `llama,llama_embed`. `Describe` shows "embedded model" when `hasEmbeddedModel()`.
+  - Embedding the 503MB model makes the binary ~530MB; UPX will barely compress the already-compressed GGUF and take a long time, so an embedded release build is slow to pack.

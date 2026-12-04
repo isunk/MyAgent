@@ -5,7 +5,7 @@
 # cmake + a C/C++ toolchain; the Go binary links a static libllama and needs no
 # Python at runtime.
 #
-# Usage: build_native.sh [--llama-version V] [--jobs N]
+# Usage: build_native.sh [--llama-version V] [--jobs N] [--embed-model]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,6 +13,16 @@ LLAMA_VERSION="${LLAMA_VERSION:-v1.1.0}"
 LLAMA_DIR="${ROOT}/third_party/llama.cpp"
 BUILD_DIR="${ROOT}/build/llama"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+EMBED_MODEL=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --embed-model) EMBED_MODEL=1; shift ;;
+        --llama-version) LLAMA_VERSION="$2"; shift 2 ;;
+        --jobs) JOBS="$2"; shift 2 ;;
+        *) echo "[build] unknown option: $1" >&2; exit 1 ;;
+    esac
+done
 
 # 1. Fetch llama.cpp at the pinned tag if not already present.
 if [ ! -d "${LLAMA_DIR}/.git" ]; then
@@ -50,10 +60,23 @@ for lib in libllama.a libggml-cpu.a libggml-base.a libggml.a; do
     echo "[build] static lib: ${ARCHIVE} -> ${BUILD_DIR}/${lib}"
 done
 
-# 4. Build the Go agent with the llama engine.
-echo "[build] go build -tags llama"
+# 4. Build the Go agent with the llama engine. With --embed-model the GGUF is
+# staged under internal/engine/models/ and compiled into the binary (tag
+# llama_embed); otherwise the binary loads the model from its configured path.
+GO_TAGS="llama"
+if [ "$EMBED_MODEL" = "1" ]; then
+    echo "[build] embedding GGUF model"
+    mkdir -p "${ROOT}/internal/engine/models"
+    if ! cp -f "${ROOT}"/data/models/*.gguf "${ROOT}/internal/engine/models/" 2>/dev/null; then
+        echo "[build] ERROR: no .gguf model under data/models to embed" >&2
+        exit 1
+    fi
+    GO_TAGS="llama,llama_embed"
+fi
+
+echo "[build] go build -tags ${GO_TAGS}"
 cd "${ROOT}"
 CGO_CFLAGS="-I${LLAMA_DIR}/include -I${LLAMA_DIR}/ggml/include" \
-go build -tags llama -o bin/myagent ./cmd/agent
+go build -tags "${GO_TAGS}" -o bin/myagent ./cmd/agent
 
 echo "[build] done: ${ROOT}/bin/myagent"

@@ -55,6 +55,11 @@ mingw32-make；llama.cpp 必须与 go build 使用同一工具链）。构建 ll
 ./scripts/build_windows.ps1
 ```
 
+可选：把 GGUF 模型编进二进制（运行时无需外部 .gguf 文件）。模型须在 `data/models/`，
+会复制到 `internal/engine/models/` 并用 `-tags llama_embed` 嵌入：
+`./scripts/build_native.sh --embed-model`（Windows：`.\scripts\build_windows.ps1 -EmbedModel`）。
+注意 llama.cpp v1.1.0 只支持从文件加载，嵌入的模型会在启动时落临时文件再加载。
+
 CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows 两平台各自原生产出单二进制产物。`config.json` 里把 `engine` 设为 `llama`。
 
 发布：推送 `v*` 标签（如 `v0.3.0`）会触发同工作流的 `release` 作业，把两平台产物用

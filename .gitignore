@@ -11,6 +11,9 @@
 /data/*.log
 /data/*.pid
 
+# Model staged for `go:embed` (built with -tags llama_embed)
+/internal/engine/models/
+
 # Local config with secrets
 /config.yaml
 *.local.yaml

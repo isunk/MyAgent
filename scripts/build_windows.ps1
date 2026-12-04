@@ -7,10 +7,11 @@
 # gcc on Windows, so a libllama compiled by MSVC (cl.exe) exposes MSVC C++
 # runtime symbols that the MinGW linker cannot resolve.
 #
-# Usage: .\scripts\build_windows.ps1 [-LlamaVersion v1.1.0] [-Jobs N]
+# Usage: .\scripts\build_windows.ps1 [-LlamaVersion v1.1.0] [-Jobs N] [-EmbedModel]
 param(
     [string]$LlamaVersion = "v1.1.0",
-    [int]$Jobs = $env:NUMBER_OF_PROCESSORS
+    [int]$Jobs = $env:NUMBER_OF_PROCESSORS,
+    [switch]$EmbedModel
 )
 
 $ErrorActionPreference = "Stop"
@@ -87,13 +88,30 @@ Push-Location $Root
 try {
     New-Item -ItemType Directory -Force -Path bin | Out-Null
 
+    # With -EmbedModel the GGUF is staged under internal\engine\models\ and
+    # compiled into the exe (tag llama_embed); otherwise the exe loads the
+    # model from its configured path.
+    $GoTags = "llama"
+    if ($EmbedModel) {
+        Write-Host "[build] embedding GGUF model"
+        New-Item -ItemType Directory -Force -Path (Join-Path $Root "internal\engine\models") | Out-Null
+        $Models = Get-ChildItem -Path (Join-Path $Root "data\models") -Filter *.gguf -ErrorAction SilentlyContinue
+        if (-not $Models) {
+            throw "[build] ERROR: no .gguf model under data\models to embed (-EmbedModel)"
+        }
+        foreach ($m in $Models) {
+            Copy-Item $m.FullName (Join-Path $Root "internal\engine\models") -Force
+        }
+        $GoTags = "llama,llama_embed"
+    }
+
     # Prefer a fully static link so the exe needs no mingw DLLs; fall back to a
     # dynamic link when the static runtime is unavailable.
-    Write-Host "[build] go build -tags llama (static)"
-    go build -tags llama -ldflags "-extldflags=-static" -o bin\myagent.exe ./cmd/agent
+    Write-Host "[build] go build -tags $GoTags (static)"
+    go build -tags $GoTags -ldflags "-extldflags=-static" -o bin\myagent.exe ./cmd/agent
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[build] static link unavailable, retrying dynamic"
-        go build -tags llama -o bin\myagent.exe ./cmd/agent
+        go build -tags $GoTags -o bin\myagent.exe ./cmd/agent
         if ($LASTEXITCODE -ne 0) { throw "[build] go build failed" }
     }
 } finally {

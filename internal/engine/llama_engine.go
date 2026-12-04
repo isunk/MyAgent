@@ -144,6 +144,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"unsafe"
 )
@@ -151,10 +152,11 @@ import (
 // Llama keeps a llama.cpp model and context in-process and runs generation
 // synchronously. Model loading happens in Start (or lazily on first Generate).
 type Llama struct {
-	cfg    LlamaConfig
-	mu     sync.Mutex
-	handle *C.myagent_llama
-	start  bool
+	cfg       LlamaConfig
+	mu        sync.Mutex
+	handle    *C.myagent_llama
+	start     bool
+	embedTemp string
 }
 
 // NewLlama validates the configuration.
@@ -241,7 +243,32 @@ func (e *Llama) startLocked(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cpath := C.CString(e.cfg.Model)
+
+	// When the binary was built with `-tags llama_embed` the GGUF is baked in.
+	// llama.cpp v1.1.0 only loads from a file path, so materialize the embedded
+	// bytes to a temp file and load from there.
+	modelPath := e.cfg.Model
+	if b, _, err := embeddedModelBytes(); err != nil {
+		return fmt.Errorf("engine: read embedded model: %w", err)
+	} else if b != nil {
+		tmp, err := os.CreateTemp("", "myagent-embedded-*.gguf")
+		if err != nil {
+			return fmt.Errorf("engine: create temp model file: %w", err)
+		}
+		if _, err := tmp.Write(b); err != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+			return fmt.Errorf("engine: write embedded model: %w", err)
+		}
+		if err := tmp.Close(); err != nil {
+			os.Remove(tmp.Name())
+			return fmt.Errorf("engine: close temp model file: %w", err)
+		}
+		e.embedTemp = tmp.Name()
+		modelPath = tmp.Name()
+	}
+
+	cpath := C.CString(modelPath)
 	defer C.free(unsafe.Pointer(cpath))
 	h := C.myagent_llama_init(
 		cpath,
@@ -254,6 +281,10 @@ func (e *Llama) startLocked(ctx context.Context) error {
 		C.uint(e.cfg.Seed),
 	)
 	if h == nil {
+		if e.embedTemp != "" {
+			os.Remove(e.embedTemp)
+			e.embedTemp = ""
+		}
 		return fmt.Errorf("engine: failed to load model %s", e.cfg.Model)
 	}
 	e.handle = h
@@ -265,10 +296,14 @@ func (e *Llama) startLocked(ctx context.Context) error {
 func (e *Llama) Describe() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.start {
-		return fmt.Sprintf("llama (%s, not loaded)", e.cfg.Model)
+	label := e.cfg.Model
+	if hasEmbeddedModel() {
+		label = "embedded model"
 	}
-	return fmt.Sprintf("llama (%s, ctx=%d, threads=%d, loaded)", e.cfg.Model, e.cfg.Nctx, e.cfg.Threads)
+	if !e.start {
+		return fmt.Sprintf("llama (%s, not loaded)", label)
+	}
+	return fmt.Sprintf("llama (%s, ctx=%d, threads=%d, loaded)", label, e.cfg.Nctx, e.cfg.Threads)
 }
 
 // Close releases the model and context.
@@ -278,6 +313,10 @@ func (e *Llama) Close() error {
 	if e.handle != nil {
 		C.myagent_llama_free(e.handle)
 		e.handle = nil
+	}
+	if e.embedTemp != "" {
+		os.Remove(e.embedTemp)
+		e.embedTemp = ""
 	}
 	e.start = false
 	return nil
