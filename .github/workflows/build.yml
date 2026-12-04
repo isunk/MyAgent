@@ -91,8 +91,22 @@ jobs:
 
       - name: Pack binaries with UPX
         run: |
-          find release -type f \( -name myagent -o -name myagent.exe \) -exec mv -f {} release/ \; 2>/dev/null || true
-          /tmp/upx-4.2.4-amd64_linux/upx --best release/myagent release/myagent.exe
+          # Flatten whatever layout download-artifact produced into release/ root.
+          find release -type f \( -name myagent -o -name myagent.exe \) -exec sh -c 'mv -f "$1" release/$(basename "$1")' _ {} \; 2>/dev/null || true
+          ls -la release/
+          UPX=/tmp/upx-4.2.4-amd64_linux/upx
+          for f in release/myagent release/myagent.exe; do
+            [ -f "$f" ] || { echo "missing $f"; continue; }
+            if "$UPX" --best "$f"; then
+              echo "UPX packed $f (best)"
+            elif "$UPX" -7 "$f"; then
+              echo "UPX packed $f (level 7)"
+            elif "$UPX" -1 "$f"; then
+              echo "UPX packed $f (level 1)"
+            else
+              echo "::warning::UPX could not pack $f; publishing unpacked"
+            fi
+          done
 
       - name: Smoke test packed binary
         run: ./release/myagent version
