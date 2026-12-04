@@ -57,6 +57,9 @@ mingw32-make；llama.cpp 必须与 go build 使用同一工具链）。构建 ll
 
 CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows 两平台各自原生产出单二进制产物。`config.json` 里把 `engine` 设为 `llama`。
 
+发布：推送 `v*` 标签（如 `v0.3.0`）会触发同工作流的 `release` 作业，把两平台产物用
+UPX 加壳后发布为 GitHub Release（附件 `myagent` / `myagent.exe`）。
+
 **B. Python worker（默认，开发/受限环境）**
 
 前置：Go 1.25+、Python 3、cmake（构建 llama-cpp-python 用）。
