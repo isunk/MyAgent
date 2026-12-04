@@ -115,10 +115,22 @@ func (s *Session) Render(extraContext string) string {
 }
 
 // Generate renders the current history, asks the engine for a completion and
-// appends the assistant turn. emit receives the finished reply when non-nil.
+// appends the assistant turn. emit receives each piece as it is produced when
+// non-nil, or the finished reply when the engine does not stream.
 func (s *Session) Generate(ctx context.Context, extraContext string, emit func(delta string)) (string, error) {
 	prompt := s.Render(extraContext)
-	reply, err := s.Engine.Generate(ctx, prompt, s.MaxTok)
+	var reply string
+	var err error
+	if st, ok := s.Engine.(engine.Streamer); ok {
+		// Streaming engines hand each piece back through emit, so the caller
+		// can print the reply while it is still being generated.
+		reply, err = st.GenerateStream(ctx, prompt, s.MaxTok, emit)
+	} else {
+		reply, err = s.Engine.Generate(ctx, prompt, s.MaxTok)
+		if err == nil && emit != nil {
+			emit(reply)
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -127,9 +139,6 @@ func (s *Session) Generate(ctx context.Context, extraContext string, emit func(d
 		s.mu.Lock()
 		s.Messages = append(s.Messages, Message{Role: RoleAssistant, Content: reply})
 		s.mu.Unlock()
-	}
-	if emit != nil {
-		emit(reply)
 	}
 	return reply, nil
 }

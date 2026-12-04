@@ -22,6 +22,8 @@ typedef struct {
 	struct llama_context * ctx;
 	const struct llama_vocab * vocab;
 	struct llama_sampler * smpl;
+	int gen_pos;   // position of the next generated token
+	int gen_armed; // prefill succeeded, so next() may generate
 } myagent_llama;
 
 // Discards llama.cpp log output. llama_log_set(NULL, ...) falls back to the
@@ -79,16 +81,19 @@ static myagent_llama * myagent_llama_init(
 	h->ctx = ctx;
 	h->vocab = vocab;
 	h->smpl = smpl;
+	h->gen_pos = 0;
+	h->gen_armed = false;
 	return h;
 }
 
-// Fills out with generated text (not NUL-terminated, returns length). Negative
-// on error. Stops at max_tokens, an EOG token, or the first stop sequence.
-// The prompt is prefilled in chunks of n_batch because a llama_batch_ext holds
-// at most llama_n_batch(ctx) entries.
-static int myagent_llama_generate(
-	myagent_llama * h, const char * prompt, int prompt_len, int max_tokens,
-	int n_batch, const char ** stops, int n_stops, char * out, int out_cap) {
+// Tokenizes the prompt and prefills it in chunks of n_batch, because a
+// llama_batch_ext holds at most llama_n_batch(ctx) entries. Arms the handle so
+// the following myagent_llama_next calls generate from this prompt. Negative on
+// error. The model is decoder-only, so prefill is a decode pass: the ENCODE
+// type is reserved for encoder-decoder models and builds a graph with no memory
+// context, which crashes a decoder model.
+static int myagent_llama_prefill(myagent_llama * h, const char * prompt,
+		int prompt_len, int n_batch) {
 
 	int n_tok = llama_tokenize(h->vocab, prompt, prompt_len, NULL, 0, true, true);
 	if (n_tok < 0) n_tok = -n_tok; // v1.1.0 returns -(needed size) when the buffer is too small
@@ -102,8 +107,6 @@ static int myagent_llama_generate(
 	}
 	if (n_batch <= 0) n_batch = 32;
 
-	// Prefill the prompt in chunks. Only the very last prompt token asks for
-	// logits: output is off by default, and the sampler reads the last logits.
 	int done = 0;
 	while (done < n_tok) {
 		int n_chunk = n_tok - done;
@@ -121,9 +124,6 @@ static int myagent_llama_generate(
 				llama_batch_ext_set_output_logits(batch, idx, true);
 			}
 		}
-		// The model is decoder-only, so prompt prefill is a decode pass. The
-		// ENCODE type is reserved for encoder-decoder models and builds a
-		// graph with no memory context, which crashes a decoder model.
 		int rc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
 		llama_batch_ext_free(batch);
 		if (rc != 0) { free(toks); return -1; }
@@ -131,44 +131,47 @@ static int myagent_llama_generate(
 	}
 	free(toks);
 
-	int out_len = 0;
-	for (int i = 0; i < max_tokens; i++) {
-		llama_token tok = llama_sampler_sample(h->smpl, h->ctx, -1);
-		if (llama_vocab_is_eog(h->vocab, tok)) break;
-		llama_sampler_accept(h->smpl, tok);
+	h->gen_pos = n_tok;
+	h->gen_armed = true;
+	return 0;
+}
 
-		// Decode the sampled token so the next sample reads fresh logits.
-		struct llama_batch_ext * gb = llama_batch_ext_init(h->ctx);
-		int32_t gidx = llama_batch_ext_add_token(gb, 0, tok);
-		if (gidx >= 0) {
-			llama_pos gpos = (llama_pos) (n_tok + i);
-			llama_batch_ext_set_pos(gb, gidx, &gpos);
-			llama_batch_ext_set_output_logits(gb, gidx, true);
-		}
-		int grc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_DECODE, gb);
-		llama_batch_ext_free(gb);
-		if (grc != 0) break;
+// Generates exactly one token: samples from the current logits, decodes it so
+// the next sample reads fresh logits, and copies its text into out (up to cap).
+// Returns the number of copied bytes, 0 when the token renders to nothing, or
+// -1 on EOG or a decoding error.
+static int myagent_llama_next(myagent_llama * h, char * out, int cap) {
+	if (!h->gen_armed) return -1;
 
-		char piece[128];
-		int n = llama_token_to_piece(h->vocab, tok, piece, (int32_t) sizeof(piece), 0, false);
-		if (n < 0) n = llama_token_to_piece(h->vocab, tok, piece, -n, 0, false);
-		if (n <= 0) continue;
-		if (out_len + n > out_cap) break;
-
-		memcpy(out + out_len, piece, (size_t) n);
-		out_len += n;
-
-		int stop_len = 0;
-		for (int s = 0; s < n_stops; s++) {
-			size_t sl = strlen(stops[s]);
-			if ((size_t) out_len >= sl && memcmp(out + out_len - sl, stops[s], sl) == 0) {
-				stop_len = (int) sl;
-				break;
-			}
-		}
-		if (stop_len > 0) { out_len -= stop_len; break; }
+	llama_token tok = llama_sampler_sample(h->smpl, h->ctx, -1);
+	if (llama_vocab_is_eog(h->vocab, tok)) {
+		h->gen_armed = false;
+		return -1;
 	}
-	return out_len;
+	llama_sampler_accept(h->smpl, tok);
+
+	struct llama_batch_ext * gb = llama_batch_ext_init(h->ctx);
+	int32_t gidx = llama_batch_ext_add_token(gb, 0, tok);
+	if (gidx >= 0) {
+		llama_pos gpos = (llama_pos) h->gen_pos;
+		llama_batch_ext_set_pos(gb, gidx, &gpos);
+		llama_batch_ext_set_output_logits(gb, gidx, true);
+	}
+	int grc = llama_process(h->ctx, LLAMA_PROCESS_TYPE_DECODE, gb);
+	llama_batch_ext_free(gb);
+	if (grc != 0) {
+		h->gen_armed = false;
+		return -1;
+	}
+	h->gen_pos++;
+
+	char piece[128];
+	int n = llama_token_to_piece(h->vocab, tok, piece, (int32_t) sizeof(piece), 0, false);
+	if (n < 0) n = llama_token_to_piece(h->vocab, tok, piece, -n, 0, false);
+	if (n <= 0) return 0;
+	if (n > cap) n = cap;
+	memcpy(out, piece, (size_t) n);
+	return n;
 }
 
 static void myagent_llama_free(myagent_llama * h) {
@@ -186,6 +189,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"unsafe"
 )
@@ -232,8 +236,17 @@ func (e *Llama) Start(ctx context.Context) error {
 	return e.startLocked(ctx)
 }
 
-// Generate implements Engine.
+// Generate implements Engine. It buffers the whole reply; chat mode uses
+// GenerateStream instead so it can print tokens as they arrive.
 func (e *Llama) Generate(ctx context.Context, prompt string, maxTokens int) (string, error) {
+	return e.GenerateStream(ctx, prompt, maxTokens, nil)
+}
+
+// GenerateStream prefills the prompt and samples one token at a time, calling
+// onDelta with each piece as soon as it is produced (onDelta may be nil). It
+// returns the complete reply text.
+func (e *Llama) GenerateStream(ctx context.Context, prompt string, maxTokens int,
+	onDelta func(piece string)) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == nil {
@@ -248,36 +261,51 @@ func (e *Llama) Generate(ctx context.Context, prompt string, maxTokens int) (str
 	cPrompt := C.CString(prompt)
 	defer C.free(unsafe.Pointer(cPrompt))
 
-	outCap := maxTokens*16 + 64
-	cOut := C.malloc(C.size_t(outCap))
-	defer C.free(cOut)
+	if C.myagent_llama_prefill(e.handle, cPrompt, C.int(len(prompt)), C.int(e.cfg.NBatch)) != 0 {
+		return "", errors.New("engine: prefill failed")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 
-	var cStopPtrs []*C.char
+	var sb strings.Builder
+	buf := make([]byte, 128)
+	emitted := 0
+	for i := 0; i < maxTokens; i++ {
+		n := C.myagent_llama_next(e.handle, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
+		if n < 0 {
+			break
+		}
+		if n == 0 {
+			continue
+		}
+		piece := string(buf[:int(n)])
+		sb.WriteString(piece)
+		// A stop sequence ends the turn. Hand the caller everything up to it, so
+		// the printed reply matches the stored one.
+		if stop := e.stopIn(sb.String()); stop != "" {
+			kept := strings.TrimSuffix(sb.String(), stop)
+			if onDelta != nil && len(kept) > emitted {
+				onDelta(kept[emitted:])
+			}
+			return kept, nil
+		}
+		if onDelta != nil {
+			onDelta(piece)
+		}
+		emitted += len(piece)
+	}
+	return sb.String(), nil
+}
+
+// stopIn reports the configured stop sequence the text ends with, if any.
+func (e *Llama) stopIn(text string) string {
 	for _, s := range e.cfg.Stop {
-		cs := C.CString(s)
-		cStopPtrs = append(cStopPtrs, cs)
-		defer C.free(unsafe.Pointer(cs))
+		if s != "" && strings.HasSuffix(text, s) {
+			return s
+		}
 	}
-	var cStops **C.char
-	if len(cStopPtrs) > 0 {
-		cStops = (**C.char)(unsafe.Pointer(&cStopPtrs[0]))
-	}
-
-	n := C.myagent_llama_generate(
-		e.handle,
-		cPrompt,
-		C.int(len(prompt)),
-		C.int(maxTokens),
-		C.int(e.cfg.NBatch),
-		cStops,
-		C.int(len(cStopPtrs)),
-		(*C.char)(cOut),
-		C.int(outCap),
-	)
-	if n < 0 {
-		return "", errors.New("engine: generation failed")
-	}
-	return C.GoStringN((*C.char)(cOut), C.int(n)), nil
+	return ""
 }
 
 func (e *Llama) startLocked(ctx context.Context) error {

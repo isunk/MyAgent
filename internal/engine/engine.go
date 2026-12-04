@@ -21,3 +21,11 @@ type Engine interface {
 type Starter interface {
 	Start(ctx context.Context) error
 }
+
+// Streamer is implemented by engines that can hand the generated text back
+// token by token. Interactive chat uses it to print as the model thinks;
+// callers that only need the finished reply use Engine.Generate.
+type Streamer interface {
+	GenerateStream(ctx context.Context, prompt string, maxTokens int,
+		onDelta func(piece string)) (string, error)
+}

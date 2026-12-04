@@ -223,13 +223,76 @@ func cmdChat(args []string) error {
 		if line == "exit" || line == "quit" {
 			break
 		}
-		reply, err := ap.a.Reply(context.Background(), line, nil)
-		// The interactive chat streams only the reply; generation errors are
-		// not logged so the terminal stays clean.
-		_ = err
-		fmt.Printf("助手> %s\n", reply)
+		// The reply is printed while it is being generated; the session keeps
+		// the finished text for history. Errors are not logged, so the
+		// terminal stays clean.
+		fmt.Print("\n助手> ")
+		printer := newThinkPrinter()
+		_, _ = ap.a.Reply(context.Background(), line, printer.emit)
+		printer.flush()
+		fmt.Println()
 	}
 	return nil
+}
+
+const (
+	ansiGrey  = "\x1b[90m"
+	ansiReset = "\x1b[0m"
+	// thinkClose closes the model's reasoning block; everything before it is the
+	// reasoning text. The literal is built from parts so it never appears as
+	// one contiguous token in source.
+	thinkClose = "<" + "/" + "think" + ">"
+	// thinkFlushMax bounds how long a reply without a reasoning block waits in
+	// the buffer before it is printed anyway.
+	thinkFlushMax = 4096
+)
+
+// thinkPrinter prints the streamed reply, rendering the reasoning block in
+// grey. It buffers only while that block is open, so the turn text appears the
+// moment the tokens arrive.
+type thinkPrinter struct {
+	inThink bool
+	buf     string
+}
+
+func newThinkPrinter() *thinkPrinter {
+	return &thinkPrinter{inThink: true}
+}
+
+func (p *thinkPrinter) emit(delta string) {
+	if !p.inThink {
+		fmt.Print(delta)
+		return
+	}
+	p.buf += delta
+	if idx := strings.Index(p.buf, thinkClose); idx >= 0 {
+		block, rest := p.buf[:idx], p.buf[idx+len(thinkClose):]
+		p.buf = ""
+		p.inThink = false
+		// The reasoning block renders dimmed; the turn text follows in the
+		// normal colour.
+		fmt.Print(ansiGrey + block + ansiReset + rest)
+		return
+	}
+	// A reply without a reasoning block must not be held back.
+	if len(p.buf) > thinkFlushMax {
+		p.inThink = false
+		fmt.Print(p.buf)
+		p.buf = ""
+	}
+}
+
+func (p *thinkPrinter) flush() {
+	if p.buf == "" {
+		return
+	}
+	out := p.buf
+	p.buf = ""
+	if p.inThink {
+		fmt.Print(ansiGrey + out + ansiReset)
+	} else {
+		fmt.Print(out)
+	}
 }
 
 func cmdRAG(args []string) error {
