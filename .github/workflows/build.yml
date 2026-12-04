@@ -70,7 +70,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      # contents:write lets softprops/action-gh-release publish the release;
+      # actions:read is required by actions/download-artifact@v4 to fetch the
+      # build artifacts (setting permissions replaces the defaults).
       contents: write
+      actions: read
     steps:
       - name: Download built binaries
         uses: actions/download-artifact@v4
