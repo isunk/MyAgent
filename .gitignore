@@ -1,5 +1,7 @@
 # Build output
 /bin/
+/agent
+/myagent
 *.exe
 *.out
 

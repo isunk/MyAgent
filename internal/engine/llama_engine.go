@@ -95,6 +95,13 @@ static myagent_llama * myagent_llama_init(
 static int myagent_llama_prefill(myagent_llama * h, const char * prompt,
 		int prompt_len, int n_batch) {
 
+	// Every turn re-renders the whole conversation and prefills it from
+	// position 0. The cache and the recurrent memory must start empty, since
+	// a hybrid model keeps an accumulating state that cannot be rewound:
+	// re-feeding positions it has already passed makes llama_process fail,
+	// which truncates the reply and leaves the next turn unanswerable.
+	llama_memory_clear(llama_get_memory(h->ctx), true);
+
 	int n_tok = llama_tokenize(h->vocab, prompt, prompt_len, NULL, 0, true, true);
 	if (n_tok < 0) n_tok = -n_tok; // v1.1.0 returns -(needed size) when the buffer is too small
 	if (n_tok <= 0) return -1;
@@ -138,15 +145,15 @@ static int myagent_llama_prefill(myagent_llama * h, const char * prompt,
 
 // Generates exactly one token: samples from the current logits, decodes it so
 // the next sample reads fresh logits, and copies its text into out (up to cap).
-// Returns the number of copied bytes, 0 when the token renders to nothing, or
-// -1 on EOG or a decoding error.
+// Returns the number of copied bytes, 0 when the token renders to nothing, -1
+// on a decoding error, or -2 when the model emitted its end token (EOG).
 static int myagent_llama_next(myagent_llama * h, char * out, int cap) {
 	if (!h->gen_armed) return -1;
 
 	llama_token tok = llama_sampler_sample(h->smpl, h->ctx, -1);
 	if (llama_vocab_is_eog(h->vocab, tok)) {
 		h->gen_armed = false;
-		return -1;
+		return -2;
 	}
 	llama_sampler_accept(h->smpl, tok);
 
@@ -273,8 +280,15 @@ func (e *Llama) GenerateStream(ctx context.Context, prompt string, maxTokens int
 	emitted := 0
 	for i := 0; i < maxTokens; i++ {
 		n := C.myagent_llama_next(e.handle, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
-		if n < 0 {
+		if n == -2 {
+			// The model emitted its end token (EOG): the turn is complete.
 			break
+		}
+		if n < 0 {
+			// The engine stopped before it produced its end token, so the text
+			// is incomplete. It is still returned, but the failure has to reach
+			// the caller: swallowing it made truncation invisible.
+			return sb.String(), fmt.Errorf("engine: generation aborted after %d tokens", i)
 		}
 		if n == 0 {
 			continue

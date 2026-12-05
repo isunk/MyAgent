@@ -224,11 +224,13 @@ func cmdChat(args []string) error {
 			break
 		}
 		// The reply is printed while it is being generated; the session keeps
-		// the finished text for history. Errors are not logged, so the
-		// terminal stays clean.
+		// the finished text for history. Only a failed turn is reported, on
+		// stderr, so the terminal stays clean on success.
 		fmt.Print("\n助手> ")
 		printer := newThinkPrinter()
-		_, _ = ap.a.Reply(context.Background(), line, printer.emit)
+		if _, err := ap.a.Reply(context.Background(), line, printer.emit); err != nil {
+			log.Printf("助手回复中断：%v", err)
+		}
 		printer.flush()
 		fmt.Println()
 	}
