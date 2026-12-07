@@ -85,6 +85,23 @@ CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows 两平台各自�
 ./bin/myagent rag list                                  # 统计分块数
 ```
 
+### 交互式聊天命令
+
+`chat` 会话内可输入斜杠命令，无需重启即可调整生成参数；命令不会发给模型，仅对
+会话生效。输入 `/help` 查看当前可用命令。
+
+| 命令 | 说明 |
+|---|---|
+| `/think` 或 `/think on` | 开启思考模式（默认开启） |
+| `/think off` 或 `/no_think` | 关闭思考模式，模型不再生成推理块 |
+| `/maxtok N` | 设置每轮生成 token 上限（`N >= 1`） |
+| `/help` | 列出可用命令 |
+| `exit` 或 `quit` | 退出聊天 |
+
+思考开关通过 Qwen3 软开关（`/think`、`/no_think`）注入当前用户轮，模型按最新
+指令在后续回合中切换推理行为；`/maxtok` 覆盖 `config.json` 的 `max_tokens`，
+两者都只影响后续回合，不回溯历史。
+
 ### HTTP API
 
 | 方法 | 路径 | 说明 |
