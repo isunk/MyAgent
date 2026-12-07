@@ -170,11 +170,13 @@ jobs:
       - name: Publish rolling release
         uses: softprops/action-gh-release@v2
         with:
+          # A single cross-branch `latest` release: the release name and body
+          # carry no branch-specific info, so the tag stays unified no matter
+          # which branch pushed. The branch is identified only by the artifact
+          # filename (myagent-<branch>).
           tag_name: latest
-          name: myagent latest (${{ github.ref_name }})
-          body: |
-            Rolling release built from branch `${{ github.ref_name }}`.
-            Artifacts: `myagent-${GITHUB_REF_NAME}` (linux), `myagent-${GITHUB_REF_NAME}.exe` (windows).
+          name: myagent latest
+          body: Rolling build. Branch is identified by the artifact filename.
           files: |
             release/myagent-*
           generate_release_notes: false
