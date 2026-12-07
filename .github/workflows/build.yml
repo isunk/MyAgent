@@ -1,7 +1,11 @@
 name: build
 
 on:
+  # `branches` matches only branch pushes; tag pushes never trigger the
+  # workflow, so releases are driven purely by branch pushes.
   push:
+    branches:
+      - '**'
   pull_request:
   workflow_dispatch:
 
@@ -25,10 +29,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake build-essential
 
-      # Only the release build (a v* tag push) embeds the built-in GGUF model;
-      # branch-push CI builds stay fast and non-embedded (path-loaded model).
-      - name: Fetch built-in GGUF model (release builds)
-        if: startsWith(github.ref, 'refs/tags/v')
+      # Every branch push embeds the built-in GGUF model so the published
+      # binary is self-contained. PR builds stay fast and non-embedded.
+      - name: Fetch built-in GGUF model
+        if: github.event_name == 'push'
         shell: bash
         run: |
           mkdir -p data/models
@@ -67,10 +71,10 @@ jobs:
         run: .\bin\myagent.exe version
 
       # Generates a reply with the model compiled into the binary, so a broken
-      # prompt pipeline or model load cannot reach a release unnoticed. Only tag
-      # pushes embed the model, so the step runs only there.
+      # prompt pipeline or model load cannot reach a release unnoticed. Only
+      # branch-push builds embed the model, so the step runs only there.
       - name: Generate with built-in model (linux)
-        if: runner.os == 'Linux' && github.ref_type == 'tag'
+        if: runner.os == 'Linux' && github.event_name == 'push'
         timeout-minutes: 15
         shell: bash
         run: |
@@ -80,7 +84,7 @@ jobs:
           grep -q "助手> " chat-smoke.txt
 
       - name: Generate with built-in model (windows)
-        if: runner.os == 'Windows' && github.ref_type == 'tag'
+        if: runner.os == 'Windows' && github.event_name == 'push'
         timeout-minutes: 15
         shell: pwsh
         run: |
@@ -100,9 +104,10 @@ jobs:
           if-no-files-found: error
 
   release:
-    # Only on tag pushes (vX.Y.Z); the build job above runs on every push and
-    # reuses its artifacts here.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Runs on every branch push (tags never trigger: `on.push.branches` matches
+    # only branches). Publishes a rolling `latest` release for the current
+    # branch; artifacts are named myagent-<branch>.
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -118,6 +123,16 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Name binaries by branch
+        run: |
+          name="myagent-${GITHUB_REF_NAME}"
+          [ -f release/myagent ] && mv release/myagent "release/$name"
+          [ -f release/myagent.exe ] && mv release/myagent.exe "release/$name.exe"
+          # download-artifact does not preserve the executable bit; restore it
+          # before packing so the smoke test and released binary run.
+          chmod +x release/myagent* 2>/dev/null || true
+          ls -la release/
+
       - name: Install UPX
         run: |
           curl -fsSL -o /tmp/upx.tar.xz \
@@ -127,14 +142,8 @@ jobs:
 
       - name: Pack binaries with UPX
         run: |
-          # Flatten whatever layout download-artifact produced into release/ root.
-          find release -type f \( -name myagent -o -name myagent.exe \) -exec sh -c 'mv -f "$1" release/$(basename "$1")' _ {} \; 2>/dev/null || true
-          # download-artifact does not preserve the executable bit; restore it
-          # before packing so the smoke test and released binary run.
-          chmod +x release/myagent release/myagent.exe 2>/dev/null || true
-          ls -la release/
           UPX=/tmp/upx-4.2.4-amd64_linux/upx
-          for f in release/myagent release/myagent.exe; do
+          for f in release/myagent-*; do
             [ -f "$f" ] || { echo "missing $f"; continue; }
             sz=$(stat -c%s "$f")
             # An embedded-model binary is inherently ~500MB of incompressible
@@ -156,12 +165,16 @@ jobs:
           done
 
       - name: Smoke test packed binary
-        run: ./release/myagent version
+        run: ./release/myagent-${GITHUB_REF_NAME} version
 
-      - name: Publish GitHub release
+      - name: Publish rolling release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: latest
+          name: myagent latest (${{ github.ref_name }})
+          body: |
+            Rolling release built from branch `${{ github.ref_name }}`.
+            Artifacts: `myagent-${GITHUB_REF_NAME}` (linux), `myagent-${GITHUB_REF_NAME}.exe` (windows).
           files: |
-            release/myagent
-            release/myagent.exe
-          generate_release_notes: true
+            release/myagent-*
+          generate_release_notes: false
