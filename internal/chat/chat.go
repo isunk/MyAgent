@@ -38,6 +38,7 @@ type Session struct {
 	mu       sync.Mutex
 	Engine   engine.Engine
 	MaxTok   int
+	Think    bool
 	System   string
 	Messages []Message
 }
@@ -50,9 +51,34 @@ func NewSession(eng engine.Engine, maxTok int, system string) *Session {
 	return &Session{
 		Engine:   eng,
 		MaxTok:   maxTok,
+		Think:    true,
 		System:   system,
 		Messages: []Message{{Role: RoleSystem, Content: system}},
 	}
+}
+
+// SetThink enables or disables the model's reasoning block for the next turn.
+func (s *Session) SetThink(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Think = on
+}
+
+// SetMaxTok sets the per-turn completion budget.
+func (s *Session) SetMaxTok(n int) {
+	if n < 1 {
+		n = 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.MaxTok = n
+}
+
+// MaxTokens returns the current per-turn completion budget.
+func (s *Session) MaxTokens() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.MaxTok
 }
 
 // Reset clears history and replaces the system prompt.
@@ -89,18 +115,42 @@ func (s *Session) History() []Message {
 	return out
 }
 
+// thinking directives toggle the model's reasoning block per turn. Qwen3
+// family models follow the most recent /think or /no_think instruction placed
+// in a user turn, which is the only switch available to a plain llama.cpp
+// backend without a Jinja template.
+const (
+	thinkOn  = "/think\n"
+	thinkOff = "/no_think\n"
+)
+
 // Render renders history as a Qwen3 chat-template prompt. extraContext holds
 // retrieved knowledge-base excerpts and is appended to the current user turn.
 func (s *Session) Render(extraContext string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	hist := s.Messages
+	// Copy history so the directive injected into the current turn never
+	// aliases the stored messages.
+	hist := append([]Message(nil), s.Messages...)
 	if extraContext != "" {
-		hist = append(append([]Message(nil), hist...), Message{
+		hist = append(hist, Message{
 			Role:    RoleUser,
 			Content: extraContext,
 		})
+	}
+
+	// Prepend the thinking directive to the current (last) user turn so the
+	// model toggles its reasoning block per the latest setting. The directive
+	// is injected only into the rendered prompt, keeping stored history clean.
+	if len(hist) > 0 && hist[len(hist)-1].Role == RoleUser {
+		d := thinkOn
+		if !s.Think {
+			d = thinkOff
+		}
+		last := hist[len(hist)-1]
+		last.Content = d + last.Content
+		hist[len(hist)-1] = last
 	}
 
 	var sb strings.Builder

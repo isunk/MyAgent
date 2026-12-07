@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -223,6 +224,10 @@ func cmdChat(args []string) error {
 		if line == "exit" || line == "quit" {
 			break
 		}
+		// In-chat slash commands tune the session without reaching the model.
+		if strings.HasPrefix(line, "/") && handleSlash(line, ap.a.Session) {
+			continue
+		}
 		// The reply is printed while it is being generated; the session keeps
 		// the finished text for history. Only a failed turn is reported, on
 		// stderr, so the terminal stays clean on success.
@@ -235,6 +240,53 @@ func cmdChat(args []string) error {
 		fmt.Println()
 	}
 	return nil
+}
+
+// handleSlash processes an in-chat slash command against the session. It
+// returns true when the line was a command, so the chat loop continues without
+// sending it to the model. Unknown commands return false so they fall through
+// to the model as ordinary user input.
+func handleSlash(line string, sess *chat.Session) bool {
+	fields := strings.Fields(line)
+	switch fields[0] {
+	case "/think", "/no_think":
+		on := fields[0] == "/think"
+		if len(fields) > 1 {
+			switch fields[1] {
+			case "on":
+				on = true
+			case "off":
+				on = false
+			default:
+				fmt.Printf("用法: /think [on|off] · 或 /no_think\n")
+				return true
+			}
+		}
+		sess.SetThink(on)
+		label := "开启"
+		if !on {
+			label = "关闭"
+		}
+		fmt.Printf("思考模式: %s\n", label)
+		return true
+	case "/maxtok":
+		if len(fields) < 2 {
+			fmt.Printf("用法: /maxtok N · 当前 %d\n", sess.MaxTokens())
+			return true
+		}
+		n, err := strconv.Atoi(fields[1])
+		if err != nil || n < 1 {
+			fmt.Printf("无效 token 上限: %s\n", fields[1])
+			return true
+		}
+		sess.SetMaxTok(n)
+		fmt.Printf("每轮 token 上限: %d\n", n)
+		return true
+	case "/help":
+		fmt.Printf("可用命令: /think [on|off]  /no_think  /maxtok N  /help  exit\n")
+		return true
+	}
+	return false
 }
 
 const (
