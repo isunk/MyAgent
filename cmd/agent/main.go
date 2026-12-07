@@ -210,7 +210,12 @@ func cmdChat(args []string) error {
 	if modelLabel == "" || modelLabel == "." {
 		modelLabel = "内置模型"
 	}
-	fmt.Printf("MyAgent 交互模式 · %s · 输入 'exit' 退出\n", modelLabel)
+	thinkState := "开"
+	if !ap.a.Session.ThinkEnabled() {
+		thinkState = "关"
+	}
+	fmt.Printf("MyAgent 交互模式 · %s · 思考:%s · 每轮上限:%d token · 输入 'exit' 退出\n",
+		modelLabel, thinkState, ap.a.Session.MaxTokens())
 	sc := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Print("\n你> ")
@@ -282,8 +287,15 @@ func handleSlash(line string, sess *chat.Session) bool {
 		sess.SetMaxTok(n)
 		fmt.Printf("每轮 token 上限: %d\n", n)
 		return true
+	case "/status":
+		on := "开"
+		if !sess.ThinkEnabled() {
+			on = "关"
+		}
+		fmt.Printf("思考:%s · 每轮上限:%d token\n", on, sess.MaxTokens())
+		return true
 	case "/help":
-		fmt.Printf("可用命令: /think [on|off]  /no_think  /maxtok N  /help  exit\n")
+		fmt.Printf("可用命令: /think [on|off]  /no_think  /maxtok N  /status  /help  exit\n")
 		return true
 	}
 	return false

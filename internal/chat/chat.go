@@ -64,6 +64,13 @@ func (s *Session) SetThink(on bool) {
 	s.Think = on
 }
 
+// ThinkEnabled reports whether the reasoning block is enabled.
+func (s *Session) ThinkEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Think
+}
+
 // SetMaxTok sets the per-turn completion budget.
 func (s *Session) SetMaxTok(n int) {
 	if n < 1 {
@@ -185,6 +192,10 @@ func (s *Session) Generate(ctx context.Context, extraContext string, emit func(d
 		return "", err
 	}
 	reply = trimMarkers(reply)
+	// Drop the think delimiters from the stored turn so history matches what
+	// the printer showed (reasoning stays, tags do not). A stale reasoning
+	// block left in context would otherwise confuse the next turn's rendering.
+	reply = stripThinkTags(reply)
 	if reply != "" {
 		s.mu.Lock()
 		s.Messages = append(s.Messages, Message{Role: RoleAssistant, Content: reply})
@@ -211,4 +222,16 @@ func trimMarkers(text string) string {
 	t = strings.TrimPrefix(t, Begin)
 	t = strings.TrimPrefix(t, string(RoleAssistant)+"\n")
 	return strings.TrimSpace(t)
+}
+
+// think tags frame the model's reasoning block. They are built from parts so
+// neither literal appears as one contiguous token in source.
+const (
+	thinkOpen  = "<" + "think" + ">"
+	thinkClose = "<" + "/" + "think" + ">"
+)
+
+// stripThinkTags removes reasoning delimiters, keeping the reasoning text.
+func stripThinkTags(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, thinkOpen, ""), thinkClose, "")
 }
