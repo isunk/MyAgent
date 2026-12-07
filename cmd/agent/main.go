@@ -294,8 +294,12 @@ func handleSlash(line string, sess *chat.Session) bool {
 		}
 		fmt.Printf("思考:%s · 每轮上限:%d token\n", on, sess.MaxTokens())
 		return true
+	case "/clear":
+		sess.Clear()
+		fmt.Printf("上下文已清空，可开始新话题\n")
+		return true
 	case "/help":
-		fmt.Printf("可用命令: /think [on|off]  /no_think  /maxtok N  /status  /help  exit\n")
+		fmt.Printf("可用命令: /think [on|off]  /no_think  /maxtok N  /status  /clear  /help  exit\n")
 		return true
 	}
 	return false

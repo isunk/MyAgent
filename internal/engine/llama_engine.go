@@ -294,14 +294,18 @@ func (e *Llama) GenerateStream(ctx context.Context, prompt string, maxTokens int
 			continue
 		}
 		piece := string(buf[:int(n)])
-		sb.WriteString(piece)
 		// A degenerate generation loop (common in small models at temperature 0)
 		// repeats the same block and never emits its end token, so it would burn
-		// the whole budget on identical text. Stop the turn early instead. The
-		// repeating piece is not emitted, so the printed text stops at the loop.
-		if isRepeated(sb.String()) {
-			return sb.String(), nil
+		// the whole budget on identical text. Cut at the start of the duplicate
+		// block so neither the stored reply nor the stream carries the repeat.
+		if full := sb.String() + piece; isRepeated(full) {
+			kept := repeatCut(full)
+			if onDelta != nil && len(kept) > emitted {
+				onDelta(kept[emitted:])
+			}
+			return kept, nil
 		}
+		sb.WriteString(piece)
 		// A stop sequence ends the turn. Hand the caller everything up to it, so
 		// the printed reply matches the stored one.
 		if stop := e.stopIn(sb.String()); stop != "" {
@@ -346,6 +350,26 @@ func isRepeated(text string) bool {
 		}
 	}
 	return false
+}
+
+// repeatCut trims a repeated trailing block from text, returning the text up to
+// the start of the second copy. It mirrors isRepeated's scan for the first
+// period where the last two blocks match.
+func repeatCut(text string) string {
+	n := len(text)
+	if n < 2*repMinBytes {
+		return text
+	}
+	maxW := repMaxBytes
+	if 2*maxW > n {
+		maxW = n / 2
+	}
+	for w := repMinBytes; w <= maxW; w++ {
+		if text[n-w:] == text[n-2*w:n-w] {
+			return text[:n-w]
+		}
+	}
+	return text
 }
 
 // stopIn reports the configured stop sequence the text ends with, if any.

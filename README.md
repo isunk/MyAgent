@@ -95,12 +95,17 @@ CI 已配置 `.github/workflows/build.yml`，在 ubuntu/windows 两平台各自�
 | `/think` 或 `/think on` | 开启思考模式（默认开启） |
 | `/think off` 或 `/no_think` | 关闭思考模式，模型不再生成推理块 |
 | `/maxtok N` | 设置每轮生成 token 上限（`N >= 1`） |
+| `/clear` | 清空会话上下文，开始新话题（保留系统提示与设置） |
 | `/help` | 列出可用命令 |
 | `exit` 或 `quit` | 退出聊天 |
 
 思考开关通过 Qwen3 软开关（`/think`、`/no_think`）注入当前用户轮，模型按最新
 指令在后续回合中切换推理行为；`/maxtok` 覆盖 `config.json` 的 `max_tokens`，
 两者都只影响后续回合，不回溯历史。
+
+推理块只在显示时流式呈现，不写入会话历史（`/clear` 清空历史）：小模型在
+`context_size=1024` 的短窗口里若被灰色推理文本填满，多轮时容易复述前几轮的答案。
+因此历史只保留最终回答，思考文本不进下一轮上下文。
 
 ### HTTP API
 

@@ -96,6 +96,14 @@ func (s *Session) Reset(system string) {
 	s.Messages = []Message{{Role: RoleSystem, Content: system}}
 }
 
+// Clear drops conversation history, keeping the system prompt and the current
+// think and token settings. It starts a fresh context for a new topic.
+func (s *Session) Clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Messages = []Message{{Role: RoleSystem, Content: s.System}}
+}
+
 // AddUser appends a user message.
 func (s *Session) AddUser(content string) {
 	s.mu.Lock()
@@ -192,10 +200,11 @@ func (s *Session) Generate(ctx context.Context, extraContext string, emit func(d
 		return "", err
 	}
 	reply = trimMarkers(reply)
-	// Drop the think delimiters from the stored turn so history matches what
-	// the printer showed (reasoning stays, tags do not). A stale reasoning
-	// block left in context would otherwise confuse the next turn's rendering.
-	reply = stripThinkTags(reply)
+	// Keep only the answer in history, not the reasoning block. Reasoning is
+	// display-only: it is not needed to answer the next turn, and a small model
+	// in a short context window will otherwise recite earlier replies once the
+	// window fills with grey text.
+	reply = answerText(reply)
 	if reply != "" {
 		s.mu.Lock()
 		s.Messages = append(s.Messages, Message{Role: RoleAssistant, Content: reply})
@@ -231,7 +240,12 @@ const (
 	thinkClose = "<" + "/" + "think" + ">"
 )
 
-// stripThinkTags removes reasoning delimiters, keeping the reasoning text.
-func stripThinkTags(text string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(text, thinkOpen, ""), thinkClose, "")
+// answerText returns the answer portion of a reply: everything after the last
+// reasoning close tag. Reasoning is discarded from history to keep the next
+// turn's context small. A reply without a reasoning block is returned whole.
+func answerText(text string) string {
+	if i := strings.LastIndex(text, thinkClose); i >= 0 {
+		return strings.TrimSpace(text[i+len(thinkClose):])
+	}
+	return text
 }
