@@ -295,6 +295,13 @@ func (e *Llama) GenerateStream(ctx context.Context, prompt string, maxTokens int
 		}
 		piece := string(buf[:int(n)])
 		sb.WriteString(piece)
+		// A degenerate generation loop (common in small models at temperature 0)
+		// repeats the same block and never emits its end token, so it would burn
+		// the whole budget on identical text. Stop the turn early instead. The
+		// repeating piece is not emitted, so the printed text stops at the loop.
+		if isRepeated(sb.String()) {
+			return sb.String(), nil
+		}
 		// A stop sequence ends the turn. Hand the caller everything up to it, so
 		// the printed reply matches the stored one.
 		if stop := e.stopIn(sb.String()); stop != "" {
@@ -310,6 +317,35 @@ func (e *Llama) GenerateStream(ctx context.Context, prompt string, maxTokens int
 		emitted += len(piece)
 	}
 	return sb.String(), nil
+}
+
+// Repetition bounds for loop detection. A small model at temperature 0 can
+// fall into a deterministic loop where it repeats the same block verbatim and
+// never emits its end token. isRepeated catches that and ends the turn.
+const (
+	repMinBytes = 24
+	repMaxBytes = 1024
+)
+
+// isRepeated reports whether text ends with two consecutive identical blocks.
+// The block length is not fixed, so any period between repMinBytes and
+// repMaxBytes is checked. A short bound avoids matching ordinary repeated
+// punctuation or single characters.
+func isRepeated(text string) bool {
+	n := len(text)
+	if n < 2*repMinBytes {
+		return false
+	}
+	maxW := repMaxBytes
+	if 2*maxW > n {
+		maxW = n / 2
+	}
+	for w := repMinBytes; w <= maxW; w++ {
+		if text[n-w:] == text[n-2*w:n-w] {
+			return true
+		}
+	}
+	return false
 }
 
 // stopIn reports the configured stop sequence the text ends with, if any.
