@@ -31,6 +31,12 @@ Entries discovered by the Agent during task execution should follow this format:
 
 ## Entries
 
+[User Instruction Summary]
+- Date: 2026-12-07
+- Context: User observed that thinking blocks in the conversation render as plain text (not grey) and cause a visible pause before the response
+- Instructions:
+  - Do not output "thinking" tags in responses. Keep replies direct without a reasoning preamble; the thinking block is not rendering in the UI and only adds latency.
+
 [Project Knowledge Summary]
 - Date: 2026-12-02
 - Context: Discovered by Agent while building the CGO/llama.cpp integration

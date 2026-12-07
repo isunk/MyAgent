@@ -240,60 +240,111 @@ func cmdChat(args []string) error {
 const (
 	ansiGrey  = "\x1b[90m"
 	ansiReset = "\x1b[0m"
-	// thinkClose closes the model's reasoning block; everything before it is the
-	// reasoning text. The literal is built from parts so it never appears as
-	// one contiguous token in source.
+	// thinkOpen and thinkClose delimit the model's reasoning block. They are
+	// built from parts so neither literal appears as one contiguous token in
+	// source, and so the close tag is never confused with the open tag.
+	thinkOpen  = "<" + "think" + ">"
 	thinkClose = "<" + "/" + "think" + ">"
-	// thinkFlushMax bounds how long a reply without a reasoning block waits in
-	// the buffer before it is printed anyway.
-	thinkFlushMax = 4096
+	// maxTag is the longest tag length; a trailing run shorter than this may be
+	// the start of a tag that the next streamed piece completes.
+	maxTag = len(thinkClose)
 )
 
-// thinkPrinter prints the streamed reply, rendering the reasoning block in
-// grey. It buffers only while that block is open, so the turn text appears the
-// moment the tokens arrive.
+// thinkPrinter prints the streamed reply, stripping the model's reasoning
+// delimiters and dimming the reasoning text as it arrives. Nothing is held
+// back, so reasoning text appears the moment it is generated and the turn never
+// stalls on the block. A trailing run that could begin a tag is carried to the
+// next piece, so a tag split across token boundaries is still recognised.
 type thinkPrinter struct {
 	inThink bool
-	buf     string
+	carry   string
 }
 
 func newThinkPrinter() *thinkPrinter {
-	return &thinkPrinter{inThink: true}
+	return &thinkPrinter{}
 }
 
 func (p *thinkPrinter) emit(delta string) {
-	if !p.inThink {
-		fmt.Print(delta)
+	s := p.carry + delta
+	p.carry = ""
+	for len(s) > 0 {
+		switch {
+		case strings.HasPrefix(s, thinkOpen):
+			p.inThink = true
+			fmt.Print(ansiGrey)
+			s = s[len(thinkOpen):]
+			continue
+		case strings.HasPrefix(s, thinkClose):
+			p.inThink = false
+			fmt.Print(ansiReset)
+			s = s[len(thinkClose):]
+			continue
+		}
+		if next := tagIndex(s); next >= 0 {
+			fmt.Print(s[:next])
+			s = s[next:]
+			continue
+		}
+		// No complete tag ahead: emit everything except a possible tag prefix
+		// at the tail, which is carried to the next piece.
+		if k := tagPrefixLen(s); k > 0 {
+			p.carry = s[len(s)-k:]
+			s = s[:len(s)-k]
+		}
+		if s != "" {
+			fmt.Print(s)
+		}
 		return
-	}
-	p.buf += delta
-	if idx := strings.Index(p.buf, thinkClose); idx >= 0 {
-		block, rest := p.buf[:idx], p.buf[idx+len(thinkClose):]
-		p.buf = ""
-		p.inThink = false
-		// The reasoning block renders dimmed; the turn text follows in the
-		// normal colour.
-		fmt.Print(ansiGrey + block + ansiReset + rest)
-		return
-	}
-	// A reply without a reasoning block must not be held back.
-	if len(p.buf) > thinkFlushMax {
-		p.inThink = false
-		fmt.Print(p.buf)
-		p.buf = ""
 	}
 }
 
-func (p *thinkPrinter) flush() {
-	if p.buf == "" {
-		return
+// tagIndex returns the position of the next think tag in s, or -1 when the
+// piece holds no complete tag.
+func tagIndex(s string) int {
+	io := strings.Index(s, thinkOpen)
+	ic := strings.Index(s, thinkClose)
+	switch {
+	case io < 0 && ic < 0:
+		return -1
+	case io < 0:
+		return ic
+	case ic < 0:
+		return io
+	case io < ic:
+		return io
+	default:
+		return ic
 	}
-	out := p.buf
-	p.buf = ""
+}
+
+// tagPrefixLen reports how many trailing bytes of s could begin a think tag.
+// It never returns a full tag length: a complete tag is found by tagIndex.
+func tagPrefixLen(s string) int {
+	if len(s) >= maxTag {
+		for l := maxTag - 1; l >= 1; l-- {
+			if isTagPrefix(s[len(s)-l:]) {
+				return l
+			}
+		}
+		return 0
+	}
+	for l := len(s); l >= 1; l-- {
+		if isTagPrefix(s[len(s)-l:]) {
+			return l
+		}
+	}
+	return 0
+}
+
+func isTagPrefix(tail string) bool {
+	return strings.HasPrefix(thinkOpen, tail) || strings.HasPrefix(thinkClose, tail)
+}
+
+func (p *thinkPrinter) flush() {
+	p.carry = ""
 	if p.inThink {
-		fmt.Print(ansiGrey + out + ansiReset)
-	} else {
-		fmt.Print(out)
+		fmt.Print(ansiReset)
+		p.inThink = false
 	}
 }
 
